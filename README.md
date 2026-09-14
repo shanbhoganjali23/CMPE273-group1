@@ -1,4 +1,4 @@
 # AgentMesh
 
 ## Goal
-Trace failures across asynchronous services and support recovery.
+Trace failures across asynchronous services, diagnose incidents, and support recovery.
