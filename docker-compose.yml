@@ -1,0 +1,133 @@
+# Single-command local environment:  cp .env.example .env && docker compose up --build
+# Dashboard: http://localhost:8080  (login: operator / operator123, viewer / viewer123 -- see .env)
+# Everything here is environment driven; the same images run in Azure Container Apps (infra/azure).
+
+x-service-env: &service-env
+  AGENTMESH_API_TOKEN: ${AGENTMESH_API_TOKEN}
+  RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/%2F
+  ORDER_BASE_URL: http://order-service:8080
+  INVENTORY_BASE_URL: http://inventory-service:8080
+  PAYMENT_BASE_URL: http://payment-service:8080
+  WORKER_BASE_URL: http://worker-service:8080
+  ANALYSIS_BASE_URL: http://analysis-service:8080
+  CONTROL_BASE_URL: http://control-service:8080
+  LOG_LEVEL: INFO
+
+x-python-service: &python-service
+  restart: unless-stopped
+  depends_on:
+    postgres: { condition: service_healthy }
+    rabbitmq: { condition: service_healthy }
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/health/ready',timeout=2)"]
+    interval: 10s
+    timeout: 3s
+    retries: 12
+    start_period: 20s
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      ORDER_DB_PASSWORD: ${ORDER_DB_PASSWORD}
+      INVENTORY_DB_PASSWORD: ${INVENTORY_DB_PASSWORD}
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD}
+      CONTROL_DB_PASSWORD: ${CONTROL_DB_PASSWORD}
+      ANALYSIS_DB_PASSWORD: ${ANALYSIS_DB_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/postgres/init-databases.sh:/docker-entrypoint-initdb.d/10-init-databases.sh:ro
+    ports: ["127.0.0.1:5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    volumes: ["rabbitmq-data:/var/lib/rabbitmq"]
+    ports: ["127.0.0.1:5672:5672", "127.0.0.1:15672:15672"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+
+  analysis-service:
+    <<: *python-service
+    build: { context: ., args: { SERVICE: analysis } }
+    environment:
+      <<: *service-env
+      ANALYSIS_DATABASE_URL: postgresql://analysis_user:${ANALYSIS_DB_PASSWORD}@postgres:5432/analysisdb
+      ANALYSIS_PROVIDER: ${ANALYSIS_PROVIDER:-auto}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANALYSIS_LLM_MODEL: ${ANALYSIS_LLM_MODEL:-claude-sonnet-5-5}
+    ports: ["127.0.0.1:8001:8080"]
+
+  inventory-service:
+    <<: *python-service
+    build: { context: ., args: { SERVICE: inventory } }
+    environment:
+      <<: *service-env
+      INVENTORY_DATABASE_URL: postgresql://inventory_user:${INVENTORY_DB_PASSWORD}@postgres:5432/inventorydb
+    ports: ["127.0.0.1:8082:8080"]
+
+  payment-service:
+    <<: *python-service
+    build: { context: ., args: { SERVICE: payment } }
+    environment:
+      <<: *service-env
+      PAYMENT_DATABASE_URL: postgresql://payment_user:${PAYMENT_DB_PASSWORD}@postgres:5432/paymentdb
+    ports: ["127.0.0.1:8083:8080"]
+
+  order-service:
+    <<: *python-service
+    build: { context: ., args: { SERVICE: order } }
+    environment:
+      <<: *service-env
+      ORDER_DATABASE_URL: postgresql://order_user:${ORDER_DB_PASSWORD}@postgres:5432/orderdb
+      TRACE_PROPAGATION_ENABLED: "true"
+    ports: ["127.0.0.1:8081:8080"]
+
+  worker-service:
+    <<: *python-service
+    build: { context: ., args: { SERVICE: worker } }
+    environment:
+      <<: *service-env
+      WORKER_DATABASE_URL: postgresql://worker_user:${WORKER_DB_PASSWORD}@postgres:5432/workerdb
+      PAYMENT_READ_TIMEOUT_SECONDS: ${PAYMENT_READ_TIMEOUT_SECONDS:-4}
+    ports: ["127.0.0.1:8084:8080"]
+
+  control-service:
+    <<: *python-service
+    build: { context: ., args: { SERVICE: control } }
+    environment:
+      <<: *service-env
+      CONTROL_DATABASE_URL: postgresql://control_user:${CONTROL_DB_PASSWORD}@postgres:5432/controldb
+      AGENTMESH_SESSION_SECRET: ${AGENTMESH_SESSION_SECRET}
+      AGENTMESH_USERS: ${AGENTMESH_USERS}
+      PAYMENT_ERROR_THRESHOLD: ${PAYMENT_ERROR_THRESHOLD:-3}
+    ports: ["127.0.0.1:8002:8080"]
+
+  web:
+    build: { context: ./frontend }
+    restart: unless-stopped
+    environment:
+      CONTROL_UPSTREAM_URL: http://control-service:8080
+    depends_on:
+      control-service: { condition: service_healthy }
+    ports: ["${WEB_PORT:-8080}:80"]
+
+volumes:
+  postgres-data:
+  rabbitmq-data:
