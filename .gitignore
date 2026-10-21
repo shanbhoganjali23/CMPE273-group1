@@ -1,0 +1,23 @@
+# secrets and local state
+.env
+.env.*
+!.env.example
+*.pem
+infra/azure/.azure-outputs.json
+# python
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.venv/
+# node
+node_modules/
+frontend/dist/
+# evaluation output (latest.md is kept)
+evaluation/results/*.json
+evaluation/results/evaluation-*.md
+# macOS / editors
+.DS_Store
+.idea/
+.vscode/
+infra/azure/.secrets.env

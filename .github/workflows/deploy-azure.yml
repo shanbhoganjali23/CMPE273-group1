@@ -1,0 +1,43 @@
+name: Deploy to Azure (manual)
+# Manual only. Needs repository variables AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID (OIDC federated credential)
+# and optional secret ANTHROPIC_API_KEY. See docs/azure-deployment.md. Nothing here runs on push.
+on:
+  workflow_dispatch:
+    inputs:
+      resource_group: { description: Resource group, default: agentmesh-rg }
+      location: { description: Azure region, default: westus3 }
+permissions: { id-token: write, contents: read }
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: azure
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Restore secrets file from the environment (first run generates it; store it as secret AGENTMESH_SECRETS_ENV afterwards)
+        run: |
+          if [ -n "${{ secrets.AGENTMESH_SECRETS_ENV }}" ]; then printf '%s\n' "${{ secrets.AGENTMESH_SECRETS_ENV }}" > infra/azure/.secrets.env; fi
+      - name: Deploy
+        env:
+          RESOURCE_GROUP: ${{ inputs.resource_group }}
+          LOCATION: ${{ inputs.location }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: ./infra/azure/deploy.sh
+  smoke:
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Smoke test the public URL
+        run: |
+          URL=$(az containerapp show -g "${{ inputs.resource_group }}" -n web --query properties.configuration.ingress.fqdn -o tsv)
+          SMOKE_PASSWORD="${{ secrets.OPERATOR_PASSWORD }}" python3 scripts/smoke_test.py "https://$URL"
