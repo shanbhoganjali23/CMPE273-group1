@@ -1,0 +1,49 @@
+# Runbook
+
+## 1. Run with Docker Compose (recommended)
+```bash
+cp .env.example .env
+docker compose up --build
+```
+- Dashboard `http://localhost:8080` (nginx; proxies `/api` to the control service). Logins: `operator/operator123` (approver), `viewer/viewer123`.
+- RabbitMQ management `http://localhost:15672` (user/password from `.env`). Service ports are bound to 127.0.0.1 only (order 8081, inventory 8082, payment 8083, worker 8084, analysis 8001, control 8002).
+- Databases and schemas are created automatically (`infra/postgres/init-databases.sh`, then SQL migrations at each service start). Data persists in the `postgres-data` and `rabbitmq-data` volumes; `docker compose down -v` wipes them.
+- Reset demo data without wiping volumes: `scripts/reset-demo.sh` (or the button on **Failure simulation**). Seed healthy orders: `scripts/seed-demo.sh`.
+
+## 2. Run without Docker
+Needs PostgreSQL 16 and RabbitMQ 3.13 running locally, six databases (`orderdb inventorydb paymentdb workerdb controldb analysisdb`) and a role that can create tables in them
+(defaults in `scripts/local-env.sh`, override `PG_BASE`/`RABBITMQ_URL`).
+```bash
+pip install -e libs/agentmesh_common
+scripts/run-local.sh start      # stop | status | start-one <svc> | stop-one <svc>
+cd frontend && npm install && npm run dev     # http://localhost:5173, proxies /api to :8002
+```
+
+## 3. Demo script (about 5 minutes)
+1. **Orders** → place an order: COMPLETED in about a second. **Traces** → open its trace: one connected graph across order → broker → worker → payment.
+2. **Failure simulation** → Payment service: `error` → Apply. Place an order. It is retried 3 times (1 s, 5 s delays), dead-lettered and FAILED, stock released.
+3. **Incidents** opens an incident automatically: evidence snapshot, dependency graph with the failing payment span, AI diagnosis, recommended action.
+4. Sign in as *viewer* in another window to show approvers-only buttons. As *operator*: **Approve & execute**. Watch the audit steps, independent verification, and RESOLVED.
+5. Variants: payment `latency` 5000 (unknown outcome → reconciliation without double charge); **Pause consumer** (backlog incident → resume); **AI provider failure** (explicit "diagnosis unavailable", re-run); `scripts/demo-service-down.sh` (service outage incident).
+6. Evidence for the report: `python evaluation/run_evaluation.py` (missing vs preserved trace context) → `evaluation/results/latest.md`.
+
+## 4. Tests
+| Command | What it covers | Needs stack |
+| --- | --- | --- |
+| `pytest tests/contracts` | schemas/OpenAPI/examples (52 tests) | no |
+| `pytest tests/unit/common`, `tests/unit/analysis`, `tests/unit/control` (separate invocations; each service package is named `app`) | tracing, idempotency, analysis validation/providers, auth, policy | no |
+| `cd frontend && npm test` | graph layout/rendering, helpers | no |
+| `cd tests/e2e && pytest` | full workflows over HTTP+RabbitMQ: normal flow, idempotency, failure→recovery, rejection, latency, consumer pause, duplicate messages, quarantine, AI failures, lost trace context, live contract conformance | yes |
+| `E2E_STOP_CMD=... E2E_START_CMD=... pytest tests/e2e/test_resilience.py` | outage detection/auto-resolve, state survives restarts | yes + stop/start commands (see file docstring) |
+| `python scripts/smoke_test.py <url> [--drill]` | deployment smoke test via the public gateway | yes |
+
+## 5. Configuration (environment variables)
+`AGENTMESH_API_TOKEN`, `AGENTMESH_SESSION_SECRET`, `AGENTMESH_USERS`, `*_DATABASE_URL`, `RABBITMQ_URL`, `*_BASE_URL`, `PAYMENT_READ_TIMEOUT_SECONDS` (4),
+`PAYMENT_ERROR_THRESHOLD` (3), `PAYMENT_ERROR_WINDOW_SECONDS` (30), `LATENCY_P95_THRESHOLD_MS` (1500), `BACKLOG_SECONDS` (8), `DETECT_INTERVAL_SECONDS` (3),
+`VERIFY_TIMEOUT_SECONDS` (60), `ANALYSIS_PROVIDER` (auto|rules|anthropic), `ANTHROPIC_API_KEY`, `ANALYSIS_LLM_MODEL`, `OTEL_EXPORTER_OTLP_ENDPOINT` (optional, e.g. Jaeger), `LOG_LEVEL`.
+
+## 6. Troubleshooting
+- *A service is not ready*: `docker compose logs <service>`; services wait for PostgreSQL/RabbitMQ and retry.
+- *Order stays PENDING*: inventory unreachable; the order service reconciles every ~3 s once it is back.
+- *No incident after a failure*: thresholds above; incidents for the same ongoing failure are correlated, a resolved incident is not reopened by old errors.
+- *Graph PARTIAL*: read the listed gaps; spans arrive about half a second after the work, and a missing consumer span is reported after 3 s.
