@@ -1,0 +1,14 @@
+server.port: 8082
+spring:
+  application.name: inventory-service
+  datasource:
+    url: ${INVENTORY_JDBC_URL:jdbc:postgresql://localhost:5432/inventorydb}
+    username: ${POSTGRES_USER:agentmesh}
+    password: ${POSTGRES_PASSWORD:agentmesh_local_password}
+  jackson.default-property-inclusion: non_null
+  jackson.deserialization.fail-on-unknown-properties: true
+management.endpoints.web.exposure.include: health,prometheus
+agentmesh:
+  token: ${AGENTMESH_API_TOKEN:dev-local-token}
+  analysis-url: ${ANALYSIS_BASE_URL:http://localhost:8001}
+  service-name: inventory-service
