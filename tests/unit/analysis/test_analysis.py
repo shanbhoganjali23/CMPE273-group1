@@ -1,0 +1,98 @@
+import uuid
+
+import pytest
+
+from app import analyzer
+from app.schemas import AnalysisRequest
+
+TARGET, INC = str(uuid.uuid4()), str(uuid.uuid4())
+T = "a" * 32
+
+
+def node(i, service, kind="SERVER", status="OK", code=None, dur=10, op="op"):
+    n = {"id": f"{T}:{i:016x}", "traceId": T, "spanId": f"{i:016x}", "service": service, "operation": op, "kind": kind, "status": status, "durationMs": dur}
+    if code:
+        n["errorCode"] = code
+    return n
+
+
+def edge(a, b, t="PARENT_CHILD"):
+    return {"id": str(uuid.uuid4()), "source": f"{T}:{a:016x}", "target": f"{T}:{b:016x}", "type": t}
+
+
+def request(nodes, edges, gaps=(), records=None, allowed=("CLEAR_PAYMENT_FAULT_AND_RETRY_ORDER",)):
+    rec = records or [{"id": str(uuid.uuid4()), "type": "METRIC", "source": "payment-service", "availability": "AVAILABLE",
+                       "timestamp": "2026-01-01T00:00:00.000Z", "data": {"summary": "payment errors=3", "reference": "p"}}]
+    return AnalysisRequest(**{"requestId": str(uuid.uuid4()), "incidentId": INC, "targetOrderId": TARGET, "traceIds": [T],
+        "evidence": {"incidentId": INC, "targetOrderId": TARGET, "records": rec},
+        "graph": {"traceId": T, "completeness": "PARTIAL" if gaps else "COMPLETE", "gaps": list(gaps), "nodes": nodes, "edges": edges},
+        "allowedActionIds": list(allowed)})
+
+
+CHAIN_NODES = [node(1, "order-service"), node(2, "order-service", "PRODUCER"), node(3, "worker-service", "CONSUMER"),
+               node(4, "payment-service", status="ERROR", code="PAYMENT_FAULT_INJECTED")]
+CHAIN_EDGES = [edge(1, 2), edge(2, 3), edge(3, 4)]
+
+
+def test_rules_attribute_payment_failure_with_proven_path():
+    r = request(CHAIN_NODES, CHAIN_EDGES)
+    d = analyzer.run_analysis(analyzer.ChaosProvider(analyzer.RulesProvider()), r)
+    assert d["status"] == "AVAILABLE" and "broker" in d["probableCause"] and "payment" in d["probableCause"].lower()
+    assert d["recommendedAction"] == {"actionId": "CLEAR_PAYMENT_FAULT_AND_RETRY_ORDER", "targetOrderId": TARGET, "reason": d["recommendedAction"]["reason"]}
+    assert set(d["evidenceIds"]) <= {x.id for x in r.evidence.records}
+
+
+def test_rules_flag_unproven_attribution_when_context_lost():
+    gap = "Consumer span for message x started a new trace: trace context was not preserved across the broker, so parentage is unproven"
+    r = request(CHAIN_NODES[2:], [edge(3, 4)], gaps=[gap])
+    d = analyzer.run_analysis(analyzer.ChaosProvider(analyzer.RulesProvider()), r)
+    assert d["status"] == "AVAILABLE" and "hypothesis" in d["uncertainty"] and d["graphCompleteness"] == "PARTIAL"
+
+
+def test_rules_diagnose_missing_consumer_as_stopped_consumer():
+    r = request([node(1, "order-service"), node(2, "order-service", "PRODUCER")], [edge(1, 2)],
+                gaps=["No consumer span recorded for message m: it was published but is not being processed."], allowed=("RESUME_WORKER_CONSUMER",))
+    d = analyzer.run_analysis(analyzer.ChaosProvider(analyzer.RulesProvider()), r)
+    assert d["recommendedAction"]["actionId"] == "RESUME_WORKER_CONSUMER"
+
+
+def test_no_recommendation_when_action_not_allowed():
+    d = analyzer.run_analysis(analyzer.ChaosProvider(analyzer.RulesProvider()), request(CHAIN_NODES, CHAIN_EDGES, allowed=()))
+    assert d["status"] == "AVAILABLE" and "recommendedAction" not in d
+
+
+def test_insufficient_evidence_when_nothing_available():
+    rec = [{"id": str(uuid.uuid4()), "type": "LOG", "source": "x", "availability": "UNAVAILABLE", "timestamp": "2026-01-01T00:00:00.000Z",
+            "data": {"summary": "n/a", "reference": "r"}}]
+    d = analyzer.run_analysis(analyzer.ChaosProvider(analyzer.RulesProvider()), request(CHAIN_NODES, CHAIN_EDGES, records=rec))
+    assert d["status"] == "UNAVAILABLE" and d["reasonCode"] == "INSUFFICIENT_EVIDENCE"
+
+
+@pytest.mark.parametrize("mode,reason", [("invalid", "INVALID_OUTPUT"), ("timeout", "DEADLINE_EXCEEDED"), ("unavailable", "PROVIDER_UNAVAILABLE")])
+def test_provider_failures_become_explicit_unavailable_diagnoses(mode, reason):
+    p = analyzer.ChaosProvider(analyzer.RulesProvider())
+    p.set(mode, 5)
+    d = analyzer.run_analysis(p, request(CHAIN_NODES, CHAIN_EDGES))
+    assert d["status"] == "UNAVAILABLE" and d["reasonCode"] == reason and p.remaining == 3  # two bounded attempts
+
+
+def test_transient_provider_failure_is_retried():
+    p = analyzer.ChaosProvider(analyzer.RulesProvider())
+    p.set("timeout", 1)
+    assert analyzer.run_analysis(p, request(CHAIN_NODES, CHAIN_EDGES))["status"] == "AVAILABLE"
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda o, ids: {**o, "evidenceIds": ["unknown"]},
+    lambda o, ids: {**o, "evidenceIds": []},
+    lambda o, ids: {**o, "evidenceIds": [ids[0], ids[0]]},
+    lambda o, ids: {**o, "probableCause": ""},
+    lambda o, ids: {**o, "recommendedAction": {"actionId": "DROP_DATABASE", "targetOrderId": TARGET, "reason": "x"}},
+    lambda o, ids: {**o, "recommendedAction": {"actionId": "CLEAR_PAYMENT_FAULT_AND_RETRY_ORDER", "targetOrderId": str(uuid.uuid4()), "reason": "x"}},
+    lambda o, ids: {**o, "recommendedAction": {"actionId": "RESUME_WORKER_CONSUMER", "targetOrderId": TARGET, "reason": "x"}},
+])
+def test_output_validation_rejects_unsafe_or_fabricated_output(mutate):
+    r = request(CHAIN_NODES, CHAIN_EDGES)
+    good = analyzer.RulesProvider().diagnose(r)
+    with pytest.raises(analyzer.InvalidOutput):
+        analyzer.validate_output(mutate(good, [x.id for x in r.evidence.records]), r)
