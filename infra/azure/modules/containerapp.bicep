@@ -37,13 +37,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
       activeRevisionsMode: 'Single'
       registries: [ { server: registryServer, identity: identityId } ]
       secrets: [for s in secrets: { name: s.name, keyVaultUrl: s.keyVaultUrl, identity: identityId }]
-      ingress: {
-        external: external
-        targetPort: targetPort
-        transport: transport
-        exposedPort: transport == 'tcp' ? exposedPort : null
-        allowInsecure: !external
-      }
+      ingress: union({ external: external, targetPort: targetPort, transport: transport }, transport == 'tcp' ? { exposedPort: exposedPort } : { allowInsecure: !external })
     }
     template: {
       containers: [

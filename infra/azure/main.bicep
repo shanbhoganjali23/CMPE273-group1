@@ -7,7 +7,7 @@ param prefix string = 'agentmesh'
 param location string = resourceGroup().location
 param imageTag string = 'latest'
 param deployApps bool = false
-param rabbitmqPersistent bool = true
+param rabbitmqPersistent bool = false
 
 @secure()
 param postgresAdminPassword string
@@ -88,7 +88,7 @@ resource kv 'Microsoft.KeyVault/vaults@2023-07-01' = {
   }
 }
 
-var kvSecretsUserRole = '4633458b-17de-408a-b874-0fe5e0b94c55'
+var kvSecretsUserRole = '4633458b-17de-408a-b874-0445c86b69e6'
 resource kvAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   scope: kv
   name: guid(kv.id, identity.id, kvSecretsUserRole)
@@ -153,7 +153,7 @@ resource fileService 'Microsoft.Storage/storageAccounts/fileServices@2023-05-01'
 resource rabbitShare 'Microsoft.Storage/storageAccounts/fileServices/shares@2023-05-01' = { parent: fileService, name: 'rabbitmq-data', properties: { shareQuota: 5 } }
 
 // ---------------------------------------------------------------- Container Apps environment
-resource env 'Microsoft.App/managedEnvironments@2024-03-01' = {
+resource env 'Microsoft.App/managedEnvironments@2026-03-02-preview' = {
   name: '${prefix}-env'
   location: location
   properties: {
@@ -161,9 +161,13 @@ resource env 'Microsoft.App/managedEnvironments@2024-03-01' = {
       destination: 'log-analytics'
       logAnalyticsConfiguration: { customerId: logs.properties.customerId, sharedKey: logs.listKeys().primarySharedKey }
     }
+    environmentMode: 'WorkloadProfiles'
+    workloadProfiles: [
+      { name: 'Consumption', workloadProfileType: 'Consumption' }
+    ]
   }
 }
-resource envStorage 'Microsoft.App/managedEnvironments/storages@2024-03-01' = {
+resource envStorage 'Microsoft.App/managedEnvironments/storages@2024-03-01' = if (rabbitmqPersistent) {
   parent: env
   name: 'rabbitmq-data'
   properties: { azureFile: { accountName: sa.name, accountKey: sa.listKeys().keys[0].value, shareName: rabbitShare.name, accessMode: 'ReadWrite' } }

@@ -52,17 +52,21 @@ OUT1="$(deploy false)"
 get() { echo "$1" | python3 -c "import sys,json;print(json.load(sys.stdin)['$2']['value'])"; }
 ACR="$(get "$OUT1" acrName)"; PGSERVER="$(get "$OUT1" postgresServer)"; PGFQDN="$(get "$OUT1" postgresFqdn)"
 
+if [ "${SKIP_BUILD:-0}" = "1" ]; then
+  echo "==> [3/6] SKIP_BUILD=1, using images already pushed to $ACR, tag $IMAGE_TAG"
+else
 echo "==> [3/6] Build and push images in Azure Container Registry ($ACR), tag $IMAGE_TAG"
 for svc in analysis inventory payment order worker control; do
   az acr build --registry "$ACR" --image "agentmesh/$svc:$IMAGE_TAG" --build-arg SERVICE="$svc" --file "$ROOT/Dockerfile" "$ROOT" --only-show-errors
 done
 az acr build --registry "$ACR" --image "agentmesh/web:$IMAGE_TAG" --file "$ROOT/frontend/Dockerfile" "$ROOT/frontend" --only-show-errors
+fi
 
 echo "==> [4/6] Create per-service database roles"
 MYIP="$(curl -fsS https://api.ipify.org)"
-az postgres flexible-server firewall-rule create -g "$RESOURCE_GROUP" -n "$PGSERVER" --rule-name deploy-client \
+az postgres flexible-server firewall-rule create -g "$RESOURCE_GROUP" --server-name "$PGSERVER" --name deploy-client \
   --start-ip-address "$MYIP" --end-ip-address "$MYIP" --only-show-errors -o none
-trap 'az postgres flexible-server firewall-rule delete -g "$RESOURCE_GROUP" -n "$PGSERVER" --rule-name deploy-client --yes --only-show-errors -o none || true' EXIT
+trap 'az postgres flexible-server firewall-rule delete -g "$RESOURCE_GROUP" --server-name "$PGSERVER" --name deploy-client --yes --only-show-errors -o none || true' EXIT
 PGHOST="$PGFQDN" PGUSER=pgadmin PGPASSWORD="$POSTGRES_ADMIN_PASSWORD" \
   ORDER_DB_PASSWORD="$DB_ORDER" INVENTORY_DB_PASSWORD="$DB_INVENTORY" PAYMENT_DB_PASSWORD="$DB_PAYMENT" \
   WORKER_DB_PASSWORD="$DB_WORKER" CONTROL_DB_PASSWORD="$DB_CONTROL" ANALYSIS_DB_PASSWORD="$DB_ANALYSIS" \
