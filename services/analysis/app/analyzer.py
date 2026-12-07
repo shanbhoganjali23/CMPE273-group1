@@ -5,6 +5,7 @@ The AI only RECOMMENDS an action; the control service validates and executes cat
 """
 import json
 import logging
+import re
 import time
 import uuid
 from collections import defaultdict, deque
@@ -17,6 +18,8 @@ from .schemas import CATALOGUE, AnalysisRequest
 
 log = logging.getLogger("agentmesh.analysis")
 PROMPT_VERSION = "agentmesh-diagnosis-v1"
+BACKLOG_GUIDANCE = ("When RESUME_WORKER_CONSUMER is the allowed action, use the RabbitMQ queue and Worker evidence to "
+                    "diagnose the current backlog. Payment errors in an earlier attempt do not explain a paused consumer.")
 
 
 class InvalidOutput(Exception):
@@ -63,13 +66,15 @@ class RulesProvider:
     def diagnose(self, req: AnalysisRequest) -> dict:
         g = req.graph
         avail = [r for r in req.evidence.records if r.availability == "AVAILABLE"]
-        text = " ".join(r.data.summary.lower() for r in avail)
         payment_err = [n for n in g.nodes if n.service == "payment-service" and n.status == "ERROR"]
         timeouts = [n for n in g.nodes if n.kind == "CLIENT" and n.status == "ERROR" and n.errorCode == "DEADLINE_EXCEEDED"]
         no_consumer = [x for x in g.gaps if x.startswith("No consumer span")]
         lost = [x for x in g.gaps if "trace context was not preserved" in x]
-        paused = "consumer paused" in text or "paused=true" in text or "consumers=0" in text
-        backlog = "backlog" in text
+        queue_records = [r for r in avail if r.type == "METRIC" and r.source == "rabbitmq" and "orders.process" in r.data.summary]
+        queue_text = " ".join(r.data.summary.lower() for r in queue_records)
+        paused = "worker consumer paused" in queue_text
+        no_consumers = bool(re.search(r"\bconsumers=0\b", queue_text))
+        waiting = bool(re.search(r"\b(?:ready|backlog)=[1-9]\d*\b", queue_text))
         allowed = set(req.allowedActionIds) & set(CATALOGUE)
         target = req.targetOrderId
         rec = None
@@ -79,6 +84,25 @@ class RulesProvider:
             chosen = [r.id for r in avail if any(k in (r.data.summary + r.source).lower() for k in keywords)]
             rest = [r.id for r in sorted(avail, key=lambda r: -ev_types.get(r.type, 0)) if r.id not in chosen]
             return (chosen + rest)[:8] or [avail[0].id]
+
+        can_resume = "RESUME_WORKER_CONSUMER" in allowed
+        queue_blocked = waiting and (paused or no_consumers)
+        if (no_consumer or queue_blocked) and (can_resume or not (payment_err or timeouts)):
+            if queue_blocked:
+                worker = "The worker consumer is paused." if paused else "RabbitMQ reports no active consumer."
+                cause = f"Order {target} is affected by a backlog on orders.process. {worker} Messages are waiting to be processed."
+                unc = "Queue metrics show a backlog, but do not identify individual queued messages."
+                if payment_err:
+                    unc += " Payment errors on the attached trace may be from an earlier attempt."
+                evidence_ids = [r.id for r in queue_records]
+            else:
+                cause = f"Order {target} was published to orders.process but no consumer span was recorded. The worker may be paused or stopped."
+                unc = "The trace cannot establish why the consumer span is missing."
+                evidence_ids = pick("queue", "backlog", "consumer", "paused")
+            if can_resume:
+                rec = {"actionId": "RESUME_WORKER_CONSUMER", "targetOrderId": target,
+                       "reason": "Resume the worker consumer and verify the queue drains and the order completes."}
+            return self._out(cause, evidence_ids[:8], unc, rec)
 
         if payment_err:
             node = payment_err[-1]
@@ -107,14 +131,6 @@ class RulesProvider:
                 rec = {"actionId": "CLEAR_PAYMENT_FAULT_AND_RETRY_ORDER", "targetOrderId": target,
                        "reason": "Clear the latency fault, reconcile the payment ledger, and retry only if no payment exists."}
             return self._out(cause, pick("latency", "timeout", "payment"), unc, rec)
-        if no_consumer or ((paused or backlog) and "orders.process" in text):
-            cause = (f"Order {target} was published to the broker but no consumer span exists for it: the worker is not "
-                     f"consuming orders.process (consumer paused or stopped), so messages are accumulating as a backlog.")
-            unc = "Telemetry shows the consumer is absent but not why it stopped (fault, crash or deployment)."
-            if "RESUME_WORKER_CONSUMER" in allowed:
-                rec = {"actionId": "RESUME_WORKER_CONSUMER", "targetOrderId": target,
-                       "reason": "Resume the worker consumer and verify the queue drains and the order completes."}
-            return self._out(cause, pick("queue", "backlog", "consumer", "paused"), unc, rec)
         if any(r.source.startswith("health:") and "down" in r.data.summary.lower() for r in avail):
             down = [r.data.summary for r in avail if r.source.startswith("health:") and "down" in r.data.summary.lower()]
             return self._out(f"A dependency is unavailable: {down[0]}", pick("health", "down"),
@@ -146,7 +162,7 @@ class AnthropicProvider:
                   "causal graph provided. Reply with a single JSON object and nothing else, with keys: probableCause (string), "
                   "evidenceIds (non-empty array of evidence ids you relied on, only AVAILABLE ones), uncertainty (string: what "
                   "is not established, mention graph gaps), and optionally recommendedAction {actionId (one of allowedActionIds), "
-                  "targetOrderId (must equal the target order), reason}. Do not invent ids.")
+                  "targetOrderId (must equal the target order), reason}. Do not invent ids. " + BACKLOG_GUIDANCE)
         try:
             r = httpx.post(self.base.rstrip("/") + "/v1/messages", timeout=self.timeout,
                            headers={"x-api-key": self.key, "anthropic-version": "2023-06-01"},
@@ -171,6 +187,7 @@ class AnthropicProvider:
 class GroqProvider:
     model_id = "openai/gpt-oss-20b"
     attempt_limit = 1
+    context_bytes = 5600
 
     def __init__(self):
         self.key = env("GROQ_API_KEY", "").strip()
@@ -180,8 +197,6 @@ class GroqProvider:
         if not self.key:
             raise ProviderDown("GROQ_API_KEY is missing")
         context = self.compact_context(req)
-        if len(context.encode("utf-8")) > 5600:
-            raise InvalidOutput("Incident evidence exceeds the Groq prompt budget. Use the rules provider for this incident.")
         action_properties = {
             "actionId": {"type": "string", "enum": list(CATALOGUE)},
             "targetOrderId": {"type": "string"},
@@ -203,7 +218,9 @@ class GroqProvider:
             "Only PARENT_CHILD edges prove span parentage. Keep each explanation to two short sentences. "
             "Recommend an action only if justified and listed in allowedActionIds. Copy targetOrderId exactly. "
             "Otherwise set recommendedAction to null. Graph span rows are [number, service, operation, kind, "
-            "status, error code]; edges are [parent or source number, child or target number, edge type]."
+            "status, error code]; edges are [parent or source number, child or target number, edge type]. "
+            "If the graph is an excerpt, omitted spans are not evidence of a missing operation. "
+            + BACKLOG_GUIDANCE
         )
         try:
             response = httpx.post(
@@ -232,10 +249,10 @@ class GroqProvider:
         except (ValueError, KeyError, IndexError, TypeError) as ex:
             raise InvalidOutput("Groq returned an unreadable diagnosis") from ex
 
-    @staticmethod
-    def compact_context(req: AnalysisRequest) -> str:
+    @classmethod
+    def compact_context(cls, req: AnalysisRequest) -> str:
         numbers = {node.id: i for i, node in enumerate(req.graph.nodes, start=1)}
-        return json.dumps({
+        payload = {
             "targetOrderId": req.targetOrderId,
             "allowedActionIds": req.allowedActionIds,
             "graph": {
@@ -250,7 +267,66 @@ class GroqProvider:
                           "summary": (r.data.summary[:240] + "…" if r.type == "LOG" and len(r.data.summary) > 240
                                       else r.data.summary)}
                          for r in req.evidence.records if r.availability == "AVAILABLE"],
-        }, ensure_ascii=False, separators=(",", ":"))
+        }
+
+        def encode():
+            return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+        context = encode()
+        if len(context.encode("utf-8")) <= cls.context_bytes:
+            return context
+
+        graph = payload["graph"]
+        evidence, payload["evidence"] = payload["evidence"], []
+        spans, edges = graph["spans"], graph["edges"]
+        graph["spans"], graph["edges"] = [], []
+        graph["excerpt"] = True
+        graph["gaps"] = [gap[:180] for gap in sorted(graph["gaps"], key=lambda gap: not gap.startswith("No consumer span"))[:4]]
+
+        # Reserve space for the trace by putting actionable evidence before general telemetry.
+        evidence_priority = {"rabbitmq": 0, "order-service": 1, "worker-service": 2, "payment-service": 3}
+        for record in sorted(evidence, key=lambda r: (r["type"] == "LOG", evidence_priority.get(r["source"], 4))):
+            payload["evidence"].append({**record, "source": record["source"][:80], "summary": record["summary"][:240]})
+            if len(encode().encode("utf-8")) > 2400:
+                payload["evidence"].pop()
+
+        parents = {target: source for source, target, kind in edges if kind == "PARENT_CHILD"}
+        children = defaultdict(list)
+        for target, source in parents.items():
+            children[source].append(target)
+        verification = {row[0] for row in spans if row[2].startswith("verify.")}
+        pending = deque(verification)
+        while pending:
+            for child in children[pending.popleft()]:
+                if child not in verification:
+                    verification.add(child)
+                    pending.append(child)
+
+        important = set()
+        worker_backlog = "RESUME_WORKER_CONSUMER" in req.allowedActionIds
+        for number, service, _, kind, status, _ in spans:
+            if kind in ("PRODUCER", "CONSUMER") or (not worker_backlog and service == "payment-service" and status == "ERROR"):
+                while number is not None and number not in important:
+                    important.add(number)
+                    number = parents.get(number)
+
+        selected = {}
+        prioritized = sorted(spans, key=lambda row: row[0] not in important)
+        for number, service, operation, kind, status, error_code in prioritized:
+            if number in verification and number not in important:
+                continue
+            selected[number] = [number, service[:72], operation[:96], kind, status, (error_code or "")[:72]]
+            graph["spans"] = list(selected.values())
+            graph["edges"] = [edge for edge in edges if edge[0] in selected and edge[1] in selected]
+            if len(encode().encode("utf-8")) > cls.context_bytes:
+                del selected[number]
+
+        graph["spans"] = [selected[number] for number in sorted(selected)]
+        graph["edges"] = [edge for edge in edges if edge[0] in selected and edge[1] in selected]
+        context = encode()
+        if not payload["evidence"] or len(context.encode("utf-8")) > cls.context_bytes:
+            raise InvalidOutput("No incident evidence fits within the Groq prompt budget.")
+        return context
 
 
 class ProviderFaults:

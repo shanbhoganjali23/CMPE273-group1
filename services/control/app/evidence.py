@@ -99,7 +99,8 @@ def collect(ctx, kind: str, target: str, snapshot: dict) -> tuple[list[dict], di
             else:
                 records.append(record("LOG", name, f"logs unavailable: {err.code}", ref, False))
 
-        graph, trace_id = None, (order or {}).get("traceId")
+        graph = None
+        trace_id = (order or {}).get("activeTraceId") or (order or {}).get("traceId")
         if trace_id:
             graph, err = _try(lambda: c.get(s.analysis_url, f"/traces/{trace_id}/graph", op="evidence.trace_graph", peer="analysis-service"))
             ref = f"analysis-service:/traces/{trace_id}/graph"

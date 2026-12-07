@@ -27,6 +27,8 @@ cd frontend && npm install && npm run dev     # http://localhost:5173, proxies /
 5. Variants: payment `latency` 5000 (unknown outcome → reconciliation without double charge); **Pause consumer** (backlog incident → resume); **AI provider failure** (explicit "diagnosis unavailable", re-run); `scripts/demo-service-down.sh` (service outage incident).
 6. Evidence for the report: `python evaluation/run_evaluation.py` (missing vs preserved trace context) → `evaluation/results/latest.md`.
 
+To demo a second blocker, create a payment failure and wait for the order to fail. Pause the Worker before approving the payment recovery. The payment incident shows the Worker blocker while the retry is waiting and links to the backlog incident for the same order once it opens. Use that incident’s usual approval to resume the Worker. If it resumes before payment verification times out, both workflows can verify the order’s completion.
+
 ## 4. Tests
 | Command | What it covers | Needs stack |
 | --- | --- | --- |
@@ -46,7 +48,7 @@ To make Groq available locally, set `ANALYSIS_PROVIDER=groq` and `GROQ_API_KEY` 
 
 Deploy the updated Analysis service, Control service, and dashboard. After signing in as an approver, open `/settings/analysis` directly and switch on **Use AI for diagnosis**. Rules are the initial mode even if an LLM key is configured. The setting applies across the deployment, persists across restarts, and is kept when resetting demo data. Switch it off to return to rules. To compare providers on the same incident, use **Re-run analysis** before resolving the incident and inspect the displayed model.
 
-Groq receives a compact trace graph and evidence summaries. Each diagnosis makes at most one request with a 768-token completion cap. If evidence exceeds the prompt budget or the request fails, the dashboard reports the diagnosis as unavailable.
+Groq receives a compact trace graph and evidence summaries. For long traces, Analysis sends an excerpt that prioritizes queue and processing evidence and the producer-to-consumer path. Each diagnosis makes at most one request with a 768-token completion cap. If the request fails, the dashboard reports the diagnosis as unavailable.
 
 ## 6. Troubleshooting
 - *A service is not ready*: `docker compose logs <service>`; services wait for PostgreSQL/RabbitMQ and retry.

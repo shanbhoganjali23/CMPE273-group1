@@ -2,12 +2,14 @@ import time
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app import main, users
+from app import evidence, main, pipeline, users
 from app.catalog import ALLOWED_BY_KIND, CATALOG
+from app.recovery import Recovery
 from agentmesh_common import tracing
 from agentmesh_common.errors import ApiError
 
@@ -83,3 +85,92 @@ def test_analysis_settings_require_approver(monkeypatch):
     assert client.put(path, headers=approver, json={"mode": "llm"}).json()["mode"] == "llm"
     downstream.put.assert_called_once_with(main.settings.analysis_url, "/internal/analysis-mode",
                                            op="analysis.mode.set", peer="analysis-service", json={"mode": "llm"})
+
+
+def test_payment_recovery_explains_worker_blocker_and_links_follow_up(monkeypatch):
+    incident_id, order_id, backlog_id = uuid4(), uuid4(), uuid4()
+    db = Mock()
+    poller = Mock()
+    queue = {"ready": 1, "consumers": 0}
+    fault = {"mode": "pause"}
+    ctx = SimpleNamespace(db=db, poller=poller, s=SimpleNamespace(order_url="http://order"),
+                          snapshot={"queues": {"orders.process": queue}, "worker": {"fault": fault}})
+    ctx.recovery = Recovery(ctx)
+    monkeypatch.setattr(main.app.state, "ctx", ctx, raising=False)
+    path = f"/incidents/{incident_id}/recovery-blocker"
+    token = main.USERS.issue("viewer@example.com", "viewer")["token"]
+    client = TestClient(main.app)
+    assert client.get(path).status_code == 401
+    client.headers["Authorization"] = f"Bearer {token}"
+
+    poller.get.return_value = {"status": "PROCESSING"}
+    db.one.side_effect = [{"target_order_id": order_id, "action_status": "VERIFYING"}, None,
+                          {"target_order_id": order_id, "action_status": "FAILED"}, {"incident_id": backlog_id},
+                          {"target_order_id": order_id, "action_status": "FAILED"},
+                          {"target_order_id": order_id, "action_status": "FAILED"}]
+    assert client.get(path).json() == {"blocker": {
+        "waitingMessages": 1, "consumerCount": 0, "relatedIncidentId": None,
+    }}
+    assert client.get(path).json() == {"blocker": {
+        "waitingMessages": 1, "consumerCount": 0, "relatedIncidentId": str(backlog_id),
+    }}
+    assert db.one.call_args.args[1] == (str(order_id),)
+
+    poller.get.return_value = {"status": "COMPLETED"}
+    assert client.get(path).json() == {"blocker": None}
+    fault["mode"] = "none"
+    assert client.get(path).json() == {"blocker": None}
+    assert db.one.call_count == 6
+
+
+def test_backlog_evidence_reads_current_retry_trace(monkeypatch):
+    monkeypatch.setattr(tracing, "start_span", lambda *args, **kwargs: nullcontext())
+    target, original_trace, retry_trace = str(uuid4()), "a" * 32, "b" * 32
+    order = {"status": "PROCESSING", "reservationGeneration": 1, "attempt": 1, "version": 3,
+             "traceId": original_trace, "activeTraceId": retry_trace}
+    graph = {"traceId": retry_trace, "nodes": [], "gaps": ["No consumer span"], "completeness": "PARTIAL"}
+
+    def get(base, path, **kwargs):
+        if path == f"/orders/{target}":
+            return order
+        if path == f"/traces/{retry_trace}/graph":
+            return graph
+        raise ApiError.not_found()
+
+    records, collected_graph, trace_id = evidence.collect(
+        SimpleNamespace(s=main.settings, client=SimpleNamespace(get=get)), "QUEUE_BACKLOG", target, {},
+    )
+    assert trace_id == retry_trace and collected_graph is graph
+    assert any(r["type"] == "TRACE" and r["data"]["reference"].endswith(f"/{retry_trace}/graph") for r in records)
+
+
+@pytest.mark.parametrize("analysis_unavailable", [False, True])
+def test_stalled_backlog_gets_approval_proposal_even_without_diagnosis_recommendation(monkeypatch, analysis_unavailable):
+    iid, order_id = str(uuid4()), str(uuid4())
+    db = Mock()
+    db.one.return_value = {"kind": "QUEUE_BACKLOG", "status": "ANALYZING", "target_order_id": order_id}
+    db.tx.side_effect = lambda: nullcontext(Mock())
+    client = Mock()
+    if analysis_unavailable:
+        client.post.side_effect = ApiError.unavailable("Analysis is down")
+    else:
+        client.post.return_value = {"incidentId": iid, "status": "AVAILABLE", "graphCompleteness": "COMPLETE",
+                                    "probableCause": "Payment failed on the original trace."}
+    poller = Mock()
+    poller.get.return_value = {"status": "PROCESSING"}
+    ctx = SimpleNamespace(db=db, poller=poller, client=client,
+                          s=SimpleNamespace(order_url="http://order", analysis_url="http://analysis", analysis_timeout=5),
+                          snapshot={"queues": {"orders.process": {"ready": 1, "consumers": 0}},
+                                    "worker": {"fault": {"mode": "pause"}}})
+    ctx.recovery = Recovery(ctx)
+    monkeypatch.setattr(ctx.recovery, "propose", Mock())
+    monkeypatch.setattr(pipeline, "add_timeline", Mock())
+
+    graph = {"completeness": "COMPLETE"}
+    pipeline.Pipeline(ctx).analyze(iid, {"records": []}, graph, "a" * 32, "test")
+    ctx.recovery.propose.assert_called_once_with(iid, "RESUME_WORKER_CONSUMER", order_id, "policy")
+
+    ctx.recovery.propose.reset_mock()
+    poller.get.return_value = {"status": "COMPLETED"}
+    pipeline.Pipeline(ctx).analyze(iid, {"records": []}, graph, "a" * 32, "test")
+    ctx.recovery.propose.assert_not_called()

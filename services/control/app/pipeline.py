@@ -59,7 +59,7 @@ class Pipeline:
 
     def analyze(self, incident_id: str, ev: dict, graph: dict | None, trace_id: str | None, key: str):
         ctx = self.ctx
-        row = ctx.db.one("SELECT kind, target_order_id FROM incidents WHERE incident_id=%s", (incident_id,))
+        row = ctx.db.one("SELECT kind, status, target_order_id FROM incidents WHERE incident_id=%s", (incident_id,))
         kind, target = row["kind"], str(row["target_order_id"])
         diagnosis = None
         if not graph or not trace_id:
@@ -83,9 +83,14 @@ class Pipeline:
             else:
                 add_timeline(cur, incident_id, f"AI diagnosis unavailable ({diagnosis['reasonCode']}): {diagnosis['message'][:160]}")
         rec = diagnosis.get("recommendedAction") if diagnosis["status"] == "AVAILABLE" else None
+        proposed_by = "ai-recommendation"
+        if (not rec and kind == "QUEUE_BACKLOG" and row["status"] in ("OPEN", "ANALYZING")
+                and ctx.recovery.paused_worker_queue(target)):
+            rec = {"actionId": "RESUME_WORKER_CONSUMER", "targetOrderId": target}
+            proposed_by = "policy"
         if rec:
             try:
-                ctx.recovery.propose(incident_id, rec["actionId"], rec["targetOrderId"], "ai-recommendation")
+                ctx.recovery.propose(incident_id, rec["actionId"], rec["targetOrderId"], proposed_by)
             except ApiError as err:
                 with ctx.db.tx() as cur:
                     add_timeline(cur, incident_id, f"Recommended action rejected by policy: {err.message}")

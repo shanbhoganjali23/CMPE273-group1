@@ -23,6 +23,21 @@ function Verification({ v }) {
   return <ul className="checks">{rows.map(([k, l]) => <li key={k}><Pill value={v[k] ? 'OK' : 'ERROR'} /> {l}</li>)}</ul>;
 }
 
+function RecoveryFollowUp({ incidentId }) {
+  const { data } = usePoll(() => api.recoveryBlocker(incidentId), 2000, [incidentId]);
+  const blocker = data?.blocker;
+  if (!blocker) return null;
+  return (
+    <div className="callout stack tight" role="status">
+      <strong>Payment recovery is waiting on the Worker</strong>
+      <p>The order is still processing. The Worker is paused, and RabbitMQ shows {blocker.waitingMessages} waiting {blocker.waitingMessages === 1 ? 'message' : 'messages'} with {blocker.consumerCount} active consumers.</p>
+      {blocker.relatedIncidentId ? (
+        <Link to={`/incidents/${blocker.relatedIncidentId}`}>Open Worker backlog incident</Link>
+      ) : <p className="muted">No open backlog incident is linked to this order yet.</p>}
+    </div>
+  );
+}
+
 export default function IncidentDetail({ user }) {
   const { id } = useParams();
   const toast = useToast();
@@ -59,7 +74,9 @@ export default function IncidentDetail({ user }) {
           {!d ? <Spinner label="Collecting evidence and requesting diagnosis…" /> : d.status === 'UNAVAILABLE' ? (
             <div className="stack tight">
               <div className="state error"><strong>Diagnosis unavailable: {d.reasonCode.replaceAll('_', ' ')}</strong><span>{d.message}</span></div>
-              <p className="muted">No action is proposed from an unusable diagnosis. You can re-run the analysis{proposable && canAct ? ' or propose the catalogue action manually' : ''}.</p>
+              <p className="muted">{action?.proposedBy === 'policy' ? 'Control proposed the recovery using live checks. You can still re-run the diagnosis.'
+                : action ? 'The existing recovery action is shown alongside the diagnosis.'
+                  : `You can re-run the diagnosis${proposable && canAct ? ' or propose the catalogue action manually' : ''}.`}</p>
             </div>
           ) : (
             <div className="stack tight">
@@ -95,6 +112,9 @@ export default function IncidentDetail({ user }) {
               {audit.data && <><h4>Execution audit</h4><ul className="list compact">{audit.data.audit.map((a, n) => <li key={n}><span className="muted">{fmtTime(a.timestamp)}</span> <Pill value={a.outcome} /> <strong>{a.step}</strong> {a.detail && <span className="muted">— {a.detail}</span>}</li>)}</ul></>}
               {action.status === 'VERIFYING' && <Spinner label="Verifying business result independently…" />}
               {audit.data?.verification && <><h4>Independent verification</h4><Verification v={audit.data.verification} /></>}
+              {i.status !== 'RESOLVED' && action.actionId === CATALOG_FOR_KIND.PAYMENT_ERRORS && ['VERIFYING', 'FAILED'].includes(action.status) && (
+                <RecoveryFollowUp key={id} incidentId={id} />
+              )}
               {action.status === 'FAILED' && <div className="state error">Recovery failed; the incident stays open. {proposable && canAct ? 'Propose the action again after checking the audit.' : ''}</div>}
               {action.status === 'FAILED' && proposable && canAct && <Button busy={busy === 'propose'} onClick={() => run('propose', () => api.proposeAction(id, CATALOG_FOR_KIND[i.kind], i.targetOrderId, i.version), 'Action proposed again.')}>Propose again</Button>}
             </div>

@@ -8,7 +8,7 @@ and the contract tests were updated. Live responses are validated against the sc
 | Where | Change | Reason |
 | --- | --- | --- |
 | `action-catalog.json`, `actionId` fields in `common.schema.json` (Target, ActionRequest, RecoveryAction, AnalysisRequest.allowedActionIds) and `diagnosis.schema.json` | `const CLEAR_PAYMENT_FAULT_AND_RETRY_ORDER` became an enum with a second action `RESUME_WORKER_CONSUMER` (steps `CLEAR_WORKER_PAUSE`, `WAIT_FOR_QUEUE_DRAIN`, `VERIFY_BUSINESS_RESULT`). Still approval-gated, still at most one allowed action per incident. | The stopped-consumer scenario (Nov 26 plan) needs a recovery action. |
-| `common.schema.json` `Order` | Optional `item`, `createdAt`, `updatedAt`, `lastError` | Dashboard order list/detail. |
+| `common.schema.json` `Order` | Optional `item`, `createdAt`, `updatedAt`, `lastError`, `activeTraceId` | Order detail includes the current outbound event’s trace when available. The original `traceId` still identifies order creation. |
 | `common.schema.json` `Incident` | Optional `kind`, `correlationKey`, `alertCount`, `createdAt`, `updatedAt`, `resolvedAt`, `recoveryActions[]` | Dashboard incident list; alert correlation transparency. |
 | `common.schema.json` `RecoveryAction` | Optional `createdAt`, `updatedAt`, `proposedBy`, `audit[]` | Execution audit shown to approvers. |
 | `graph.schema.json` node | Optional `kind`, `status`, `startedAt`, `durationMs`, `errorCode`, `eventId` | Timeline, error highlighting and diagnosis from the graph. |
@@ -26,6 +26,7 @@ and the contract tests were updated. Live responses are validated against the sc
 | analysis | `POST /internal/spans`, `GET /traces`, `GET /traces/{traceId}/graph`, `PUT /internal/provider-fault`, `POST /internal/admin/reset` | span store, graph reconstruction, AI failure simulation |
 | analysis | `GET/PUT /internal/analysis-mode` | read or update the persisted diagnosis mode using service authentication |
 | control | `GET/PUT /settings/analysis` | read or switch the diagnosis mode as an approver |
+| control | `GET /incidents/{id}/recovery-blocker` | read current paused-Worker evidence for a stalled payment recovery and link the matching backlog incident |
 | all | `GET /internal/logs`, `GET /metrics`, `/health/live`, `/health/ready` | evidence collection, metrics |
 | control | `POST /auth/login`, `GET /auth/config`, `GET /auth/google/start|callback`, `GET /auth/me`, `GET /platform/overview|catalog|stock`, `GET /simulations`, `POST /simulations/payment-fault|worker-pause|ai-provider-fault`, `POST /incidents/{id}/analysis`, `POST /admin/reset`, proxies `POST/GET /orders*`, `GET /traces*` | the dashboard's single, session-authenticated backend |
 

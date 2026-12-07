@@ -86,6 +86,10 @@
           "type": "string",
           "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
         },
+        "activeTraceId": {
+          "type": "string",
+          "pattern": "^(?!0{32}$)[0-9a-f]{32}$"
+        },
         "reservationGeneration": {
           "type": "integer",
           "minimum": 0

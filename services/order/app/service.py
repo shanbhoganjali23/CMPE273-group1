@@ -39,10 +39,18 @@ class OrderService:
 
     # ---------- reads
     def get(self, order_id: str) -> dict:
-        row = self.db.one("SELECT * FROM orders WHERE order_id=%s", (_uuid(order_id, "orderId"),))
+        row = self.db.one("""
+            SELECT o.*, e.origin_context->>'traceparent' AS active_traceparent
+            FROM orders o LEFT JOIN outbox_events e ON e.event_id=o.current_event_id AND e.order_id=o.order_id
+            WHERE o.order_id=%s
+        """, (_uuid(order_id, "orderId"),))
         if row is None:
             raise ApiError.not_found("Order not found.")
-        return to_order(row)
+        order = to_order(row)
+        traceparent = row["active_traceparent"]
+        if tracing.valid_traceparent(traceparent):
+            order["activeTraceId"] = traceparent.split("-")[1]
+        return order
 
     def list(self, limit: int = 50, status: str | None = None) -> list[dict]:
         rows = self.db.all("SELECT * FROM orders WHERE (%s::text IS NULL OR status=%s) ORDER BY created_at DESC LIMIT %s",

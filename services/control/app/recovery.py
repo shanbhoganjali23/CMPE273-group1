@@ -4,6 +4,7 @@ import logging
 import time
 import uuid
 
+import httpx
 import psycopg
 from opentelemetry.trace import SpanKind
 
@@ -202,6 +203,47 @@ class Recovery:
                 time.sleep(1)
             raise ApiError.timeout("queue did not drain in time")
         self._step(aid, "WAIT_FOR_QUEUE_DRAIN", drain)
+
+    def paused_worker_queue(self, target: str) -> dict | None:
+        """Check that the paused consumer is blocking progress on a processing order."""
+        ctx = self.ctx
+        snapshot = ctx.snapshot
+        queue = (snapshot.get("queues") or {}).get("orders.process") or {}
+        fault = (snapshot.get("worker") or {}).get("fault") or {}
+        if fault.get("mode") != "pause" or not queue.get("ready") or queue.get("consumers") != 0:
+            return None
+        try:
+            order = ctx.poller.get(f"{ctx.s.order_url}/orders/{target}")
+        except (httpx.HTTPError, ValueError):
+            return None
+        return queue if order.get("status") == "PROCESSING" else None
+
+    def worker_blocker(self, incident_id: str) -> dict | None:
+        """Explain a stalled payment recovery using current order and queue evidence."""
+        ctx = self.ctx
+        recovery = ctx.db.one("""
+            SELECT i.target_order_id, last_action.status AS action_status
+            FROM incidents i
+            JOIN LATERAL (
+                SELECT action_id, status FROM recovery_actions WHERE incident_id=i.incident_id
+                ORDER BY created_at DESC, recovery_action_id DESC LIMIT 1
+            ) last_action ON last_action.action_id='CLEAR_PAYMENT_FAULT_AND_RETRY_ORDER'
+            WHERE i.incident_id=%s AND i.status<>'RESOLVED'
+        """, (incident_id,))
+        if recovery is None or recovery["action_status"] not in ("VERIFYING", "FAILED"):
+            return None
+        target = str(recovery["target_order_id"])
+        queue = self.paused_worker_queue(target)
+        if queue is None:
+            return None
+
+        backlog = ctx.db.one("""
+            SELECT incident_id FROM incidents
+            WHERE kind='QUEUE_BACKLOG' AND target_order_id=%s AND status<>'RESOLVED'
+            ORDER BY created_at DESC LIMIT 1
+        """, (target,))
+        return {"waitingMessages": queue["ready"], "consumerCount": queue["consumers"],
+                "relatedIncidentId": str(backlog["incident_id"]) if backlog else None}
 
     # ------------------------------------------------------------------ verification
     def verify_once(self, target: str) -> dict:

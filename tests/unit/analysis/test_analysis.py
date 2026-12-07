@@ -1,5 +1,6 @@
 import json
 import uuid
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -56,6 +57,20 @@ def test_rules_diagnose_missing_consumer_as_stopped_consumer():
                 gaps=["No consumer span recorded for message m: it was published but is not being processed."], allowed=("RESUME_WORKER_CONSUMER",))
     d = analyzer.run_analysis(analyzer.ChaosProvider(analyzer.RulesProvider()), r)
     assert d["recommendedAction"]["actionId"] == "RESUME_WORKER_CONSUMER"
+
+
+def test_backlog_diagnosis_uses_queue_evidence_when_original_trace_has_payment_errors():
+    queue_id = str(uuid.uuid4())
+    queue_record = {"id": queue_id, "type": "METRIC", "source": "rabbitmq", "availability": "AVAILABLE",
+                    "timestamp": "2026-01-01T00:00:00.000Z",
+                    "data": {"summary": "queue orders.process ready=1 consumers=0 backlog=1; worker consumer paused by controlled fault",
+                             "reference": "rabbitmq:orders.process"}}
+    req = request(CHAIN_NODES, CHAIN_EDGES, records=[queue_record], allowed=("RESUME_WORKER_CONSUMER",))
+    diagnosis = analyzer.run_analysis(analyzer.RulesProvider(), req)
+    assert diagnosis["status"] == "AVAILABLE"
+    assert diagnosis["recommendedAction"]["actionId"] == "RESUME_WORKER_CONSUMER"
+    assert diagnosis["evidenceIds"] == [queue_id]
+    assert "earlier attempt" in diagnosis["uncertainty"]
 
 
 def test_no_recommendation_when_action_not_allowed():
@@ -140,6 +155,43 @@ def test_groq_quota_error_does_not_retry(monkeypatch):
     result = analyzer.run_analysis(provider, request(CHAIN_NODES, CHAIN_EDGES))
     assert result["reasonCode"] == "PROVIDER_UNAVAILABLE"
     assert len(calls) == 1
+
+
+def test_groq_compacts_long_retry_trace_and_sends_backlog_evidence(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    nodes = [node(1, "control-service", "INTERNAL", op="recovery.execute"),
+             node(2, "order-service", "PRODUCER", op="order.publish order.created")]
+    edges = [edge(1, 2)]
+    for number in range(3, 145, 2):
+        nodes.extend((node(number, "control-service", "CLIENT", op="verify.order"),
+                      node(number + 1, "order-service", "SERVER", op="GET /orders/{orderId}")))
+        edges.extend((edge(1, number), edge(number, number + 1)))
+    record_id = str(uuid.uuid4())
+    queue_record = {"id": record_id, "type": "METRIC", "source": "rabbitmq", "availability": "AVAILABLE",
+                    "timestamp": "2026-01-01T00:00:00Z",
+                    "data": {"summary": "queue orders.process ready=1 consumers=0; worker consumer paused",
+                             "reference": "rabbitmq:orders.process"}}
+    gaps = ["No consumer span recorded for message on orders.process."]
+    req = request(nodes, edges, gaps=gaps, records=[queue_record], allowed=("RESUME_WORKER_CONSUMER",))
+    answer = analyzer.RulesProvider().diagnose(req)
+
+    def mock_post(url, **kwargs):
+        context = kwargs["json"]["messages"][1]["content"]
+        assert len(context.encode("utf-8")) <= analyzer.GroqProvider.context_bytes
+        payload = json.loads(context)
+        graph = payload["graph"]
+        assert graph["excerpt"] and graph["gaps"] == gaps
+        assert [span[0] for span in graph["spans"]] == [1, 2]
+        assert graph["edges"] == [[1, 2, "PARENT_CHILD"]]
+        assert payload["evidence"][0]["id"] == record_id
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(answer)}}]})
+
+    call = Mock(side_effect=mock_post)
+    monkeypatch.setattr(analyzer.httpx, "post", call)
+    diagnosis = analyzer.run_analysis(analyzer.GroqProvider(), req)
+    assert diagnosis["status"] == "AVAILABLE"
+    assert diagnosis["recommendedAction"]["actionId"] == "RESUME_WORKER_CONSUMER"
+    call.assert_called_once()
 
 
 @pytest.mark.parametrize(("mode", "groq_key", "anthropic_key", "provider_type"), [

@@ -63,6 +63,38 @@ def test_paused_consumer_backlog_detected_and_resumed(stack):
     assert stack.incident_for(oid, status="RESOLVED")["status"] == "RESOLVED"
 
 
+def test_payment_retry_backlog_uses_retry_trace_and_can_resume_worker(stack):
+    stack.reset()
+    stack.fault_payment("error", 180)
+    original = stack.order()
+    oid = original["orderId"]
+    stack.wait_order(oid, "FAILED")
+    payment = stack.incident_for(oid, status="AWAITING_APPROVAL")
+    assert payment["kind"] == "PAYMENT_ERRORS"
+    stack.fault_worker("pause", 180)
+    wait_for(lambda: not stack.call("worker", "GET", "/internal/stats").json()["consuming"], what="worker paused")
+
+    first = payment["recoveryActions"][0]
+    response = stack.call("control", "POST", f"/actions/{first['recoveryActionId']}/approval",
+                          headers={**stack.op, "Idempotency-Key": f"a-{uuid.uuid4()}"},
+                          json={"decision": "APPROVE", "expectedVersion": first["version"]})
+    assert response.status_code == 200, response.text
+
+    blocker_path = f"/incidents/{payment['incidentId']}/recovery-blocker"
+    blocker = wait_for(lambda: (b := stack.call("control", "GET", blocker_path, stack.op).json()["blocker"])
+                       and b["relatedIncidentId"] and b, timeout=40, what="linked Worker backlog")
+    backlog_path = f"/incidents/{blocker['relatedIncidentId']}"
+    backlog = wait_for(lambda: (i := stack.call("control", "GET", backlog_path, stack.op).json())
+                       and i["status"] == "AWAITING_APPROVAL" and i, timeout=20, what="Worker recovery proposed")
+    retry = stack.get_order(oid)
+    assert retry["activeTraceId"] != retry["traceId"] == original["traceId"]
+    assert any(r["type"] == "TRACE" and r["data"]["reference"].endswith(f"/{retry['activeTraceId']}/graph")
+               for r in backlog["evidence"]["records"])
+    assert backlog["diagnosis"]["recommendedAction"]["actionId"] == "RESUME_WORKER_CONSUMER"
+    assert approve_and_wait(stack, backlog)["status"] == "SUCCEEDED"
+    assert stack.get_order(oid)["status"] == "COMPLETED"
+
+
 def test_duplicate_message_delivery_has_no_repeated_effect(stack):
     stack.reset()
     oid = stack.order(qty=2)["orderId"]

@@ -234,6 +234,11 @@ def reanalyze(incidentId: str, request: Request):
     return get_incident(incidentId, request)
 
 
+@app.get("/incidents/{incidentId}/recovery-blocker")
+def recovery_blocker(incidentId: uuid.UUID, request: Request):
+    return {"blocker": ctx(request).recovery.worker_blocker(str(incidentId))}
+
+
 @app.get("/platform/overview")
 def overview(request: Request):
     return ctx(request).snapshot or {"generatedAt": None, "services": [], "queues": None}
