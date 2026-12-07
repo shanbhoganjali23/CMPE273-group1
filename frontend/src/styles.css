@@ -250,3 +250,12 @@ td { padding: .55rem .6rem; border-bottom: 1px solid var(--border); vertical-ali
 @media (min-width:961px){.shell .topbar{display:flex}.shell main{min-height:100vh}}
 .logo-mark{display:inline-block;color:#4db5ff;font-size:2rem;font-weight:900;line-height:1;transform:rotate(30deg);text-shadow:0 0 16px rgba(77,181,255,.55)}
 .login-wrap{position:relative;overflow:hidden;isolation:isolate;color:#edf4ff;background:#061126}.login-wrap:before{content:'';position:absolute;inset:0;z-index:-1;opacity:.25;background-image:linear-gradient(rgba(73,133,220,.11) 1px,transparent 1px),linear-gradient(90deg,rgba(73,133,220,.11) 1px,transparent 1px);background-size:54px 54px;mask-image:linear-gradient(to bottom,#000,transparent 85%)}.login-wrap:after{content:'';position:absolute;z-index:-1;width:620px;height:430px;top:15%;left:50%;border-radius:50%;background:#1949b9;filter:blur(130px);opacity:.2}.login{border-color:rgba(100,148,224,.3);background:linear-gradient(145deg,rgba(18,43,84,.9),rgba(8,26,56,.96));box-shadow:0 25px 80px rgba(0,0,0,.35),inset 0 1px rgba(255,255,255,.06)}.login .brand strong{color:#fff}.login .brand small{color:#8fa8cc}.login .field span{color:#d9e6f8}.login input{color:#edf4ff;background:#0b2145;border-color:#42628e}.login input:focus{border-color:#4bbcff;box-shadow:0 0 0 3px rgba(75,188,255,.13)}.login .muted{color:#8fa8cc}.login .state.error{color:#ff9aaa;background:rgba(104,30,61,.45);border:1px solid rgba(255,96,123,.32)}
+
+/* Google sign-in on the login card (dark theme) */
+.login .btn.google{width:100%;padding:.65rem .9rem;font-weight:700;justify-content:center;gap:.5rem;text-decoration:none}
+.login .btn.google[aria-disabled="true"]{opacity:.5;pointer-events:none}
+.login .g-mark{display:inline-grid;place-items:center;width:1.3rem;height:1.3rem;border-radius:50%;background:#fff;color:#1a56d6;font-weight:800;font-size:.85rem}
+.login .center{text-align:center}
+.login .or{display:flex;align-items:center;gap:.6rem;color:#8fa8cc;font-size:.8rem}
+.login .or::before,.login .or::after{content:"";flex:1;border-top:1px solid rgba(100,148,224,.3)}
+.login .btn:not(.primary){color:#edf4ff;background:rgba(255,255,255,.04);border-color:#42628e}
