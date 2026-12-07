@@ -179,6 +179,8 @@ var kvUri = 'https://${kvName}${environment().suffixes.keyvaultDns}/'
 func secretRef(name string) object => { name: name, secretRef: name }
 
 var commonEnv = [
+  { name: 'OTEL_EXPORTER_OTLP_ENDPOINT', value: 'https://otlp.us5.datadoghq.com' }
+  { name: 'OTEL_EXPORTER_OTLP_HEADERS', secretRef: 'datadog-otlp-headers' }
   { name: 'PORT', value: '8080' }
   { name: 'LOG_LEVEL', value: 'INFO' }
   { name: 'AGENTMESH_REQUIRE_SECRETS', value: 'true' }
@@ -191,6 +193,7 @@ var commonEnv = [
   { name: 'AGENTMESH_API_TOKEN', secretRef: 'api-token' }
 ]
 var commonSecrets = [
+  { name: 'datadog-otlp-headers', keyVaultUrl: '${kvUri}secrets/datadog-otlp-headers' }
   { name: 'api-token', keyVaultUrl: '${kvUri}secrets/api-token' }
   { name: 'rabbitmq-url', keyVaultUrl: '${kvUri}secrets/rabbitmq-url' }
 ]
