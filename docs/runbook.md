@@ -40,7 +40,11 @@ cd frontend && npm install && npm run dev     # http://localhost:5173, proxies /
 ## 5. Configuration (environment variables)
 `AGENTMESH_API_TOKEN`, `AGENTMESH_SESSION_SECRET`, `AGENTMESH_USERS`, `*_DATABASE_URL`, `RABBITMQ_URL`, `*_BASE_URL`, `PAYMENT_READ_TIMEOUT_SECONDS` (4),
 `PAYMENT_ERROR_THRESHOLD` (3), `PAYMENT_ERROR_WINDOW_SECONDS` (30), `LATENCY_P95_THRESHOLD_MS` (1500), `BACKLOG_SECONDS` (8), `DETECT_INTERVAL_SECONDS` (3),
-`VERIFY_TIMEOUT_SECONDS` (60), `ANALYSIS_PROVIDER` (auto|rules|anthropic), `ANTHROPIC_API_KEY`, `ANALYSIS_LLM_MODEL`, `OTEL_EXPORTER_OTLP_ENDPOINT` (optional, e.g. Jaeger), `LOG_LEVEL`.
+`VERIFY_TIMEOUT_SECONDS` (60), `ANALYSIS_PROVIDER` (auto|rules|anthropic|groq), `ANTHROPIC_API_KEY`, `ANALYSIS_LLM_MODEL`, `GROQ_API_KEY`, `OTEL_EXPORTER_OTLP_ENDPOINT` (optional, e.g. Jaeger), `LOG_LEVEL`.
+
+To try Groq locally, set `ANALYSIS_PROVIDER=groq` and `GROQ_API_KEY` in your ignored `.env`, then run `docker compose up -d --build analysis-service`. Open a new incident or re-run analysis on an unresolved one. The diagnosis displays model `openai/gpt-oss-20b` on success. Groq receives a compact trace graph and evidence summaries. Each diagnosis makes at most one request with low reasoning effort and a 768-token completion cap. If evidence exceeds the prompt budget or the request fails, the diagnosis is unavailable. To return to offline analysis, set `ANALYSIS_PROVIDER=rules` and run `docker compose up -d analysis-service`.
+
+On Azure, deploy the updated Analysis image and set `GROQ_API_KEY` as a runtime environment variable on `analysis-service`. With `ANALYSIS_PROVIDER=auto`, the service picks Groq when its key is set, Anthropic when only its key is set, and rules when neither key is set. Explicit provider settings take precedence.
 
 ## 6. Troubleshooting
 - *A service is not ready*: `docker compose logs <service>`; services wait for PostgreSQL/RabbitMQ and retry.

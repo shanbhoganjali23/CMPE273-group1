@@ -75,7 +75,7 @@ The AI analysis service will use the correlated trace, logs, metrics, service de
 - **Messaging:** RabbitMQ (topic exchange, work/retry/dead-letter queues, publisher confirms, manual acks)
 - **Databases:** PostgreSQL, one database and one role per service, SQL migrations applied at start-up
 - **Tracing:** OpenTelemetry SDK with W3C `traceparent`/`tracestate` injected into HTTP headers and into the message `context`
-- **AI analysis:** pluggable provider: built-in evidence/graph rules analyser (default, works offline) or the Anthropic API when `ANTHROPIC_API_KEY` is set; strict output validation either way
+- **AI analysis:** built-in evidence and graph rules (offline), Anthropic, or Groq GPT-OSS 20B. All providers use the same diagnosis validator. See [provider setup](docs/runbook.md#5-configuration-environment-variables).
 - **Dashboard:** React + Vite, served by nginx, which proxies `/api` to the Control service
 - **Local:** Docker Compose. **Cloud:** Azure Container Apps + PostgreSQL Flexible Server + Key Vault + ACR (Bicep, in `infra/azure`)
 - **Deferred stretch goals:** Redis, vector search, Kubernetes, automatic deployment rollback, Prometheus/Grafana servers (services already expose `/metrics`)

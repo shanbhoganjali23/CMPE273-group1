@@ -1,5 +1,7 @@
+import json
 import uuid
 
+import httpx
 import pytest
 
 from app import analyzer
@@ -96,3 +98,62 @@ def test_output_validation_rejects_unsafe_or_fabricated_output(mutate):
     good = analyzer.RulesProvider().diagnose(r)
     with pytest.raises(analyzer.InvalidOutput):
         analyzer.validate_output(mutate(good, [x.id for x in r.evidence.records]), r)
+
+
+def test_groq_sends_compact_graph_and_validates_diagnosis(monkeypatch):
+    monkeypatch.setenv("ANALYSIS_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    req = request(CHAIN_NODES, CHAIN_EDGES)
+    answer = analyzer.RulesProvider().diagnose(req)
+
+    def mock_post(url, *, headers, **kwargs):
+        assert url == "https://api.groq.com/openai/v1/chat/completions"
+        assert headers == {"Authorization": "Bearer test-key"}
+        payload = kwargs["json"]
+        assert payload["model"] == "openai/gpt-oss-20b"
+        assert payload["reasoning_effort"] == "low"
+        assert payload["max_completion_tokens"] == 768
+        assert payload["response_format"]["json_schema"]["strict"] is True
+        context = json.loads(payload["messages"][1]["content"])
+        assert context["graph"]["edges"] == [[1, 2, "PARENT_CHILD"], [2, 3, "PARENT_CHILD"], [3, 4, "PARENT_CHILD"]]
+        assert context["evidence"][0]["id"] == req.evidence.records[0].id
+        return response
+
+    response = httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(answer)}}]})
+    monkeypatch.setattr(analyzer.httpx, "post", mock_post)
+    result = analyzer.run_analysis(analyzer.make_provider(), req)
+    assert result["status"] == "AVAILABLE"
+    assert result["modelId"] == "openai/gpt-oss-20b"
+    assert result["recommendedAction"] == answer["recommendedAction"]
+
+
+def test_groq_quota_error_does_not_retry(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    calls = []
+
+    def mock_post(*args, **kwargs):
+        calls.append(args)
+        return httpx.Response(429, headers={"retry-after": "60"})
+
+    monkeypatch.setattr(analyzer.httpx, "post", mock_post)
+    provider = analyzer.ChaosProvider(analyzer.GroqProvider())
+    result = analyzer.run_analysis(provider, request(CHAIN_NODES, CHAIN_EDGES))
+    assert result["reasonCode"] == "PROVIDER_UNAVAILABLE"
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(("mode", "groq_key", "anthropic_key", "provider_type"), [
+    ("auto", "", "unset", analyzer.RulesProvider),
+    ("auto", "", "anthropic-test-key", analyzer.AnthropicProvider),
+    ("auto", "groq-test-key", "", analyzer.GroqProvider),
+    ("auto", "groq-test-key", "anthropic-test-key", analyzer.GroqProvider),
+    ("rules", "groq-test-key", "anthropic-test-key", analyzer.RulesProvider),
+    ("anthropic", "groq-test-key", "anthropic-test-key", analyzer.AnthropicProvider),
+    ("groq", "groq-test-key", "anthropic-test-key", analyzer.GroqProvider),
+])
+def test_provider_selection_from_runtime_environment(monkeypatch, mode, groq_key, anthropic_key, provider_type):
+    monkeypatch.setenv("ANALYSIS_PROVIDER", mode)
+    monkeypatch.setenv("GROQ_API_KEY", groq_key)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", anthropic_key)
+    provider = analyzer.make_provider()
+    assert isinstance(provider.inner, provider_type)

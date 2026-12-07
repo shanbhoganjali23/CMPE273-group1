@@ -71,6 +71,7 @@ services:
       ANALYSIS_DATABASE_URL: postgresql://analysis_user:${ANALYSIS_DB_PASSWORD}@postgres:5432/analysisdb
       ANALYSIS_PROVIDER: ${ANALYSIS_PROVIDER:-auto}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
       ANALYSIS_LLM_MODEL: ${ANALYSIS_LLM_MODEL:-claude-sonnet-5-5}
     ports: ["127.0.0.1:8001:8080"]
 

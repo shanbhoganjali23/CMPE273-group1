@@ -4,6 +4,7 @@
 **/*.pyc
 .git
 .env
+**/.env
 legacy
 evaluation/results
 tests
