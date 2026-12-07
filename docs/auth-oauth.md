@@ -70,7 +70,7 @@ AGENTMESH_GOOGLE_CLIENT_ID=<client id>
 AGENTMESH_GOOGLE_CLIENT_SECRET=<client secret>
 AGENTMESH_OAUTH_REDIRECT_URL=http://localhost:8080/api/auth/google/callback
 AGENTMESH_ALLOWED_EMAIL_DOMAINS=sjsu.edu
-AGENTMESH_APPROVER_EMAILS=member1@sjsu.edu,member2@sjsu.edu,member3@sjsu.edu,member4@sjsu.edu
+AGENTMESH_APPROVER_EMAILS=anjali.shanbhog@sjsu.edu,shruthi.katta@sjsu.edu,supritha.mallaradhya@sjsu.edu,samarth.m@sjsu.edu
 AGENTMESH_PASSWORD_LOGIN=true
 ```
 
