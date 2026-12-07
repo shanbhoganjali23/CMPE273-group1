@@ -1,8 +1,10 @@
 import json
+import logging
 import pathlib
 import uuid
 
 from fastapi import Header, Request
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from agentmesh_common import idempotency, rabbit
@@ -11,6 +13,7 @@ from agentmesh_common.config import Settings, env, env_float
 from agentmesh_common.errors import ApiError
 from agentmesh_common.http import ServiceClient
 
+from . import oauth
 from . import users as users_mod
 from .catalog import CATALOG
 from .core import Ctx, Poller, action_view, incident_view
@@ -18,6 +21,7 @@ from .detector import Detector
 from .pipeline import Pipeline
 from .recovery import Recovery
 
+log = logging.getLogger("agentmesh.control.auth")
 settings = Settings("control-service")
 settings.analysis_timeout = env_float("ANALYSIS_TIMEOUT_SECONDS", 60.0)
 if env("AGENTMESH_REQUIRE_SECRETS", "false").lower() == "true" and (
@@ -25,6 +29,15 @@ if env("AGENTMESH_REQUIRE_SECRETS", "false").lower() == "true" and (
     raise RuntimeError("AGENTMESH_SESSION_SECRET and AGENTMESH_USERS must be configured when AGENTMESH_REQUIRE_SECRETS=true")
 USERS = users_mod.Users(env("AGENTMESH_USERS", "operator:operator123:approver,viewer:viewer123:viewer"),
                         env("AGENTMESH_SESSION_SECRET", "dev-session-secret"), settings.api_token)
+# Password login stays available for local development, tests and the evaluation script; switch it off in shared
+# environments once Google sign-in is configured (AGENTMESH_PASSWORD_LOGIN=false).
+PASSWORD_LOGIN = env("AGENTMESH_PASSWORD_LOGIN", "true").lower() != "false"
+GOOGLE = oauth.GoogleSignIn(
+    oauth.GoogleConfig(env("AGENTMESH_GOOGLE_CLIENT_ID", "").strip(), env("AGENTMESH_GOOGLE_CLIENT_SECRET", "").strip(),
+                       env("AGENTMESH_OAUTH_REDIRECT_URL", "http://localhost:8080/api/auth/google/callback").strip()),
+    oauth.EmailPolicy(oauth._csv(env("AGENTMESH_ALLOWED_EMAIL_DOMAINS", "sjsu.edu")),
+                      oauth._csv(env("AGENTMESH_APPROVER_EMAILS", ""))),
+    env("AGENTMESH_SESSION_SECRET", "dev-session-secret"))
 
 
 class Strict(BaseModel):
@@ -79,7 +92,7 @@ def stop(app):
 
 app = create_app("control-service", migrations_dir=pathlib.Path(__file__).parent.parent / "migrations", lock_key=7105,
                  db_url_env="CONTROL_DATABASE_URL", on_start=start, on_stop=stop, auth=USERS.authenticate,
-                 open_paths=("/auth/login",), settings=settings)
+                 open_paths=("/auth/login", "/auth/config", "/auth/google/"), settings=settings)
 
 
 def ctx(request: Request) -> Ctx:
@@ -91,9 +104,52 @@ def new_key() -> str:
 
 
 # ---------------------------------------------------------------- auth
+@app.get("/auth/config")
+def auth_config():
+    """Which sign-in methods the login page should offer."""
+    return {"password": PASSWORD_LOGIN, "google": GOOGLE.config.enabled, "allowedDomains": GOOGLE.policy.allowed_domains}
+
+
 @app.post("/auth/login")
 def login(body: Login):
+    if not PASSWORD_LOGIN:
+        raise ApiError.forbidden("Password sign-in is disabled. Use Sign in with Google.")
     return USERS.login(body.username, body.password)
+
+
+def _login_redirect(fragment: str = "", error: str = "") -> RedirectResponse:
+    # Relative URL: the browser resolves it against the public host it is on (localhost or the Azure domain).
+    resp = RedirectResponse(f"/login?error={error}" if error else f"/login#{fragment}", status_code=302)
+    resp.delete_cookie(oauth.GoogleSignIn.COOKIE, path=GOOGLE.config.cookie_path)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/auth/google/start")
+def google_start():
+    try:
+        url, cookie = GOOGLE.start()
+    except oauth.SignInError as ex:
+        return _login_redirect(error=ex.code)
+    resp = RedirectResponse(url, status_code=302)
+    resp.set_cookie(oauth.GoogleSignIn.COOKIE, cookie, max_age=oauth.STATE_TTL, path=GOOGLE.config.cookie_path,
+                    httponly=True, samesite="lax", secure=GOOGLE.config.secure_cookie)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/auth/google/callback")
+def google_callback(request: Request, code: str | None = None, state: str | None = None, error: str | None = None):
+    if error:  # e.g. the user pressed Cancel at Google (access_denied)
+        return _login_redirect(error="access_denied" if error == "access_denied" else "google_error")
+    try:
+        email, role, _name = GOOGLE.finish(code, state, request.cookies.get(oauth.GoogleSignIn.COOKIE))
+    except oauth.SignInError as ex:
+        log.warning("Google sign-in refused: %s (%s)", ex.code, ex)
+        return _login_redirect(error=ex.code)
+    session = USERS.issue(email, role)
+    log.info("Google sign-in: %s as %s", email, role)
+    return _login_redirect(fragment=f"token={session['token']}")
 
 
 @app.get("/auth/me")

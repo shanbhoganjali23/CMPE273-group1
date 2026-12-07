@@ -97,6 +97,7 @@ Without Docker see [docs/runbook.md](docs/runbook.md). Azure: [docs/azure-deploy
 | --- | --- |
 | [docs/runbook.md](docs/runbook.md) | Run, demo script, tests, troubleshooting |
 | [docs/azure-deployment.md](docs/azure-deployment.md) | Azure architecture, deployment, secrets, smoke test, teardown |
+| [docs/auth-oauth.md](docs/auth-oauth.md) | Google sign-in for @sjsu.edu accounts: setup, email validator, roles, tests |
 | [docs/status.md](docs/status.md) | Requirement-by-requirement status, ownership map, known limitations |
 | [docs/contract-extensions.md](docs/contract-extensions.md) | Additive changes made to the shared contracts |
 | [docs/architecture.md](docs/architecture.md), [docs/decisions.md](docs/decisions.md), [docs/contract-protocol.md](docs/contract-protocol.md) | Architecture, decisions, protocol |

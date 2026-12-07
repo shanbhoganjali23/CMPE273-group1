@@ -192,3 +192,10 @@ td { padding: .55rem .6rem; border-bottom: 1px solid var(--border); vertical-ali
 .toast {
   border-left-color: #7562E8;
 }
+/* Google sign-in */
+.btn.google { width: 100%; padding: .6rem .9rem; font-weight: 600; }
+.btn.google[aria-disabled="true"] { opacity: .5; pointer-events: none; }
+.g-mark { display: inline-grid; place-items: center; width: 1.3rem; height: 1.3rem; border-radius: 50%; background: #fff; color: var(--primary); font-weight: 700; font-size: .85rem; }
+.login .center { text-align: center; }
+.login .or { display: flex; align-items: center; gap: .6rem; color: var(--muted, #888); font-size: .8rem; }
+.login .or::before, .login .or::after { content: ""; flex: 1; border-top: 1px solid var(--border); }

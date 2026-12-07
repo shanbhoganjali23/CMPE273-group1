@@ -25,7 +25,7 @@ and the contract tests were updated. Live responses are validated against the sc
 | worker | `GET /internal/faults`, `GET /internal/stats`, `POST /internal/admin/reset` | consumer/queue metrics |
 | analysis | `POST /internal/spans`, `GET /traces`, `GET /traces/{traceId}/graph`, `PUT /internal/provider-fault`, `POST /internal/admin/reset` | span store, graph reconstruction, AI failure simulation |
 | all | `GET /internal/logs`, `GET /metrics`, `/health/live`, `/health/ready` | evidence collection, metrics |
-| control | `POST /auth/login`, `GET /auth/me`, `GET /platform/overview|catalog|stock`, `GET /simulations`, `POST /simulations/payment-fault|worker-pause|ai-provider-fault`, `POST /incidents/{id}/analysis`, `POST /admin/reset`, proxies `POST/GET /orders*`, `GET /traces*` | the dashboard's single, session-authenticated backend |
+| control | `POST /auth/login`, `GET /auth/config`, `GET /auth/google/start|callback`, `GET /auth/me`, `GET /platform/overview|catalog|stock`, `GET /simulations`, `POST /simulations/payment-fault|worker-pause|ai-provider-fault`, `POST /incidents/{id}/analysis`, `POST /admin/reset`, proxies `POST/GET /orders*`, `GET /traces*` | the dashboard's single, session-authenticated backend |
 
 ## Message envelope
 Unchanged. Exception: with the evaluation switch off the producer omits `context`; the worker accepts such a message, records a trace-context gap,
@@ -34,3 +34,5 @@ and starts a new trace linked by `eventId` (a `MESSAGE_CORRELATION` edge and a P
 ## Authentication (resolves OQ07 for the implementation)
 Service-to-service: shared bearer token `AGENTMESH_API_TOKEN` from the environment. Browser: `POST /auth/login` returns an HMAC-signed session token;
 the approver identity recorded on approvals always comes from that token. The service token has no approver rights. Roles: `approver`, `viewer`.
+Browser sign-in can also use Google (`GET /auth/google/start` → `GET /auth/google/callback`, `GET /auth/config`), which ends in the same
+session token; the email validator and role mapping are described in [auth-oauth.md](auth-oauth.md).

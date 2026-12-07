@@ -51,6 +51,7 @@ manual handoffs remain incomplete; do not mark the shared-contract milestone com
 | D-IMPL-1 | All services are Python 3.12/FastAPI (replaces the proposed Java/Spring Boot). | The build environment could not compile Java; one stack allows every service to be tested end to end. Java skeleton kept in `legacy/java-skeleton/`. Resolves part of OQ01. |
 | D-IMPL-2 | Azure Container Apps + PostgreSQL Flexible Server + Key Vault + ACR; RabbitMQ runs as a container. | Resolves OQ04 (provider/hosting) per the user's choice of Azure. Region, budget and domain remain unset. |
 | D-IMPL-3 | Session-token login for browsers, shared bearer token between services; approver identity from the session. | Implements OQ07 minimally; no OIDC. |
+| D-IMPL-7 | Google sign-in (OIDC code flow) for the dashboard: verified @sjsu.edu Workspace accounts, approvers by email list, password login kept for dev/tests. | See auth-oauth.md; extends D-IMPL-3. |
 | D-IMPL-4 | AI provider is pluggable; default is a deterministic rules analyser, optional Anthropic API. | OQ03 (provider/model/budget/privacy) is still open. |
 | D-IMPL-5 | Jaeger/Loki/Prometheus servers are not deployed; the analysis service stores spans itself. Optional OTLP export via `OTEL_EXPORTER_OTLP_ENDPOINT`. | OQ08 remains open. |
 | D-IMPL-6 | Contract extensions listed in `contract-extensions.md`. | Additive only. |

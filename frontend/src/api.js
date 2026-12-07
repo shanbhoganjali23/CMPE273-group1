@@ -38,6 +38,8 @@ async function request(method, path, { body, key } = {}) {
 const get = (p) => request('GET', p);
 export const api = {
   login: (username, password) => request('POST', '/auth/login', { body: { username, password } }),
+  authConfig: () => get('/auth/config'),
+  me: () => get('/auth/me'),
   overview: () => get('/platform/overview'),
   stock: () => get('/platform/stock'),
   simulations: () => get('/simulations'),
