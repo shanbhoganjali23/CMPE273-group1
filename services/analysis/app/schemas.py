@@ -99,3 +99,7 @@ class AnalysisRequest(Strict):
 class ProviderFault(Strict):
     mode: Literal["none", "invalid", "timeout", "unavailable"]
     count: int = Field(default=1, ge=1, le=20)
+
+
+class AnalysisMode(Strict):
+    mode: Literal["rules", "llm"]

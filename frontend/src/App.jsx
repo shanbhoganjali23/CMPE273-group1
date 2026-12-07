@@ -10,6 +10,7 @@ import IncidentDetail from './pages/IncidentDetail.jsx';
 import Traces from './pages/Traces.jsx';
 import TraceDetail from './pages/TraceDetail.jsx';
 import Simulations from './pages/Simulations.jsx';
+import AnalysisSettings from './pages/AnalysisSettings.jsx';
 
 const NAV = [['/', 'Overview', '◎'], ['/orders', 'Orders', '▤'], ['/services', 'Services & queues', '⛁'], ['/incidents', 'Incidents', '⚠'],
   ['/traces', 'Traces & graph', '⌥'], ['/simulations', 'Failure simulation', '⚡']];
@@ -56,6 +57,7 @@ export default function App() {
             <Route path="/traces" element={<Traces />} />
             <Route path="/traces/:traceId" element={<TraceDetail />} />
             <Route path="/simulations" element={<Simulations user={user} />} />
+            <Route path="/settings/analysis" element={user.role === 'approver' ? <AnalysisSettings /> : <Navigate to="/" replace />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </div>

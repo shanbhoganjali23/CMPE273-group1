@@ -55,6 +55,8 @@ export const api = {
   proposeAction: (incidentId, actionId, targetOrderId, expectedIncidentVersion) =>
     request('POST', `/incidents/${incidentId}/actions`, { body: { actionId, targetOrderId, expectedIncidentVersion }, key: newKey() }),
   reanalyze: (incidentId) => request('POST', `/incidents/${incidentId}/analysis`),
+  analysisMode: () => get('/settings/analysis'),
+  setAnalysisMode: (mode) => request('PUT', '/settings/analysis', { body: { mode } }),
   traces: (orderId) => get(`/traces?limit=40${orderId ? `&orderId=${orderId}` : ''}`),
   graph: (traceId) => get(`/traces/${traceId}/graph`),
   paymentFault: (body) => request('POST', '/simulations/payment-fault', { body }),

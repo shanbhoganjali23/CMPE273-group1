@@ -2,6 +2,7 @@ import json
 import logging
 import pathlib
 import uuid
+from typing import Literal
 
 from fastapi import Header, Request
 from fastapi.responses import RedirectResponse
@@ -74,6 +75,10 @@ class WorkerFaultReq(Strict):
 class ProviderFaultReq(Strict):
     mode: str = Field(pattern="^(none|invalid|timeout|unavailable)$")
     count: int = Field(default=1, ge=1, le=20)
+
+
+class AnalysisMode(Strict):
+    mode: Literal["rules", "llm"]
 
 
 def start(app):
@@ -206,6 +211,21 @@ def get_action(recoveryActionId: str, request: Request):
 
 
 # ---------------------------------------------------------------- extensions (docs/contract-extensions.md)
+@app.get("/settings/analysis")
+def get_analysis_mode(request: Request):
+    users_mod.require_approver(request)
+    c = ctx(request)
+    return c.client.get(c.s.analysis_url, "/internal/analysis-mode", op="analysis.mode.get", peer="analysis-service")
+
+
+@app.put("/settings/analysis")
+def set_analysis_mode(body: AnalysisMode, request: Request):
+    users_mod.require_approver(request)
+    c = ctx(request)
+    return c.client.put(c.s.analysis_url, "/internal/analysis-mode", op="analysis.mode.set", peer="analysis-service",
+                        json=body.model_dump())
+
+
 @app.post("/incidents/{incidentId}/analysis")
 def reanalyze(incidentId: str, request: Request):
     users_mod.require_approver(request)

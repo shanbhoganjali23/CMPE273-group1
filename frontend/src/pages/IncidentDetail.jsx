@@ -55,7 +55,7 @@ export default function IncidentDetail({ user }) {
       <Card><Stepper status={i.status} /></Card>
 
       <div className="grid two">
-        <Card title="AI root-cause analysis" actions={canAct && i.status !== 'RESOLVED' && <Button small busy={busy === 'ai'} onClick={() => run('ai', () => api.reanalyze(id), 'New diagnosis requested.')}>Re-run analysis</Button>}>
+        <Card title="Root-cause analysis" actions={canAct && i.status !== 'RESOLVED' && <Button small busy={busy === 'ai'} onClick={() => run('ai', () => api.reanalyze(id), 'New diagnosis requested.')}>Re-run analysis</Button>}>
           {!d ? <Spinner label="Collecting evidence and requesting diagnosis…" /> : d.status === 'UNAVAILABLE' ? (
             <div className="stack tight">
               <div className="state error"><strong>Diagnosis unavailable: {d.reasonCode.replaceAll('_', ' ')}</strong><span>{d.message}</span></div>

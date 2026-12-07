@@ -42,9 +42,11 @@ cd frontend && npm install && npm run dev     # http://localhost:5173, proxies /
 `PAYMENT_ERROR_THRESHOLD` (3), `PAYMENT_ERROR_WINDOW_SECONDS` (30), `LATENCY_P95_THRESHOLD_MS` (1500), `BACKLOG_SECONDS` (8), `DETECT_INTERVAL_SECONDS` (3),
 `VERIFY_TIMEOUT_SECONDS` (60), `ANALYSIS_PROVIDER` (auto|rules|anthropic|groq), `ANTHROPIC_API_KEY`, `ANALYSIS_LLM_MODEL`, `GROQ_API_KEY`, `OTEL_EXPORTER_OTLP_ENDPOINT` (optional, e.g. Jaeger), `LOG_LEVEL`.
 
-To try Groq locally, set `ANALYSIS_PROVIDER=groq` and `GROQ_API_KEY` in your ignored `.env`, then run `docker compose up -d --build analysis-service`. Open a new incident or re-run analysis on an unresolved one. The diagnosis displays model `openai/gpt-oss-20b` on success. Groq receives a compact trace graph and evidence summaries. Each diagnosis makes at most one request with low reasoning effort and a 768-token completion cap. If evidence exceeds the prompt budget or the request fails, the diagnosis is unavailable. To return to offline analysis, set `ANALYSIS_PROVIDER=rules` and run `docker compose up -d analysis-service`.
+To make Groq available locally, set `ANALYSIS_PROVIDER=groq` and `GROQ_API_KEY` in your ignored `.env`. On Azure, set the same runtime variables on `analysis-service`. The setting `auto` makes Groq available first when its key is set, then Anthropic if only its key is configured. Explicit `rules` makes only deterministic diagnosis available.
 
-On Azure, deploy the updated Analysis image and set `GROQ_API_KEY` as a runtime environment variable on `analysis-service`. With `ANALYSIS_PROVIDER=auto`, the service picks Groq when its key is set, Anthropic when only its key is set, and rules when neither key is set. Explicit provider settings take precedence.
+Deploy the updated Analysis service, Control service, and dashboard. After signing in as an approver, open `/settings/analysis` directly and switch on **Use AI for diagnosis**. Rules are the initial mode even if an LLM key is configured. The setting applies across the deployment, persists across restarts, and is kept when resetting demo data. Switch it off to return to rules. To compare providers on the same incident, use **Re-run analysis** before resolving the incident and inspect the displayed model.
+
+Groq receives a compact trace graph and evidence summaries. Each diagnosis makes at most one request with a 768-token completion cap. If evidence exceeds the prompt budget or the request fails, the dashboard reports the diagnosis as unavailable.
 
 ## 6. Troubleshooting
 - *A service is not ready*: `docker compose logs <service>`; services wait for PostgreSQL/RabbitMQ and retry.

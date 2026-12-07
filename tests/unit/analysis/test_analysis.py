@@ -75,7 +75,7 @@ def test_provider_failures_become_explicit_unavailable_diagnoses(mode, reason):
     p = analyzer.ChaosProvider(analyzer.RulesProvider())
     p.set(mode, 5)
     d = analyzer.run_analysis(p, request(CHAIN_NODES, CHAIN_EDGES))
-    assert d["status"] == "UNAVAILABLE" and d["reasonCode"] == reason and p.remaining == 3  # two bounded attempts
+    assert d["status"] == "UNAVAILABLE" and d["reasonCode"] == reason and p.faults.remaining == 3  # two bounded attempts
 
 
 def test_transient_provider_failure_is_retried():
@@ -121,7 +121,7 @@ def test_groq_sends_compact_graph_and_validates_diagnosis(monkeypatch):
 
     response = httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(answer)}}]})
     monkeypatch.setattr(analyzer.httpx, "post", mock_post)
-    result = analyzer.run_analysis(analyzer.make_provider(), req)
+    result = analyzer.run_analysis(analyzer.configured_llm(), req)
     assert result["status"] == "AVAILABLE"
     assert result["modelId"] == "openai/gpt-oss-20b"
     assert result["recommendedAction"] == answer["recommendedAction"]
@@ -143,17 +143,18 @@ def test_groq_quota_error_does_not_retry(monkeypatch):
 
 
 @pytest.mark.parametrize(("mode", "groq_key", "anthropic_key", "provider_type"), [
-    ("auto", "", "unset", analyzer.RulesProvider),
+    ("auto", "", "unset", type(None)),
     ("auto", "", "anthropic-test-key", analyzer.AnthropicProvider),
     ("auto", "groq-test-key", "", analyzer.GroqProvider),
     ("auto", "groq-test-key", "anthropic-test-key", analyzer.GroqProvider),
-    ("rules", "groq-test-key", "anthropic-test-key", analyzer.RulesProvider),
+    ("rules", "groq-test-key", "anthropic-test-key", type(None)),
     ("anthropic", "groq-test-key", "anthropic-test-key", analyzer.AnthropicProvider),
     ("groq", "groq-test-key", "anthropic-test-key", analyzer.GroqProvider),
+    ("groq", "", "anthropic-test-key", type(None)),
+    ("anthropic", "groq-test-key", "unset", type(None)),
 ])
 def test_provider_selection_from_runtime_environment(monkeypatch, mode, groq_key, anthropic_key, provider_type):
     monkeypatch.setenv("ANALYSIS_PROVIDER", mode)
     monkeypatch.setenv("GROQ_API_KEY", groq_key)
     monkeypatch.setenv("ANTHROPIC_API_KEY", anthropic_key)
-    provider = analyzer.make_provider()
-    assert isinstance(provider.inner, provider_type)
+    assert isinstance(analyzer.configured_llm(), provider_type)

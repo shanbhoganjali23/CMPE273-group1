@@ -24,6 +24,8 @@ and the contract tests were updated. Live responses are validated against the sc
 | payment | `GET /internal/faults`, `GET /internal/stats`, `GET /internal/payments/{id}/audit`, `POST /internal/admin/reset` | detection metrics, uniqueness audit |
 | worker | `GET /internal/faults`, `GET /internal/stats`, `POST /internal/admin/reset` | consumer/queue metrics |
 | analysis | `POST /internal/spans`, `GET /traces`, `GET /traces/{traceId}/graph`, `PUT /internal/provider-fault`, `POST /internal/admin/reset` | span store, graph reconstruction, AI failure simulation |
+| analysis | `GET/PUT /internal/analysis-mode` | read or update the persisted diagnosis mode using service authentication |
+| control | `GET/PUT /settings/analysis` | read or switch the diagnosis mode as an approver |
 | all | `GET /internal/logs`, `GET /metrics`, `/health/live`, `/health/ready` | evidence collection, metrics |
 | control | `POST /auth/login`, `GET /auth/config`, `GET /auth/google/start|callback`, `GET /auth/me`, `GET /platform/overview|catalog|stock`, `GET /simulations`, `POST /simulations/payment-fault|worker-pause|ai-provider-fault`, `POST /incidents/{id}/analysis`, `POST /admin/reset`, proxies `POST/GET /orders*`, `GET /traces*` | the dashboard's single, session-authenticated backend |
 

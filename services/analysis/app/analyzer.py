@@ -5,10 +5,10 @@ The AI only RECOMMENDS an action; the control service validates and executes cat
 """
 import json
 import logging
-import os
 import time
 import uuid
 from collections import defaultdict, deque
+from threading import Lock
 
 import httpx
 
@@ -253,11 +253,31 @@ class GroqProvider:
         }, ensure_ascii=False, separators=(",", ":"))
 
 
-class ChaosProvider:
-    """Wraps a provider and injects controlled provider failures (invalid output / timeout / unavailable)."""
+class ProviderFaults:
+    """A single fault budget shared by both diagnosis modes."""
 
-    def __init__(self, inner):
-        self.inner, self.mode, self.remaining = inner, "none", 0
+    def __init__(self):
+        self.lock = Lock()
+        self.set("none", 0)
+
+    def set(self, mode: str, count: int):
+        with self.lock:
+            self.mode, self.remaining = mode, (count if mode != "none" else 0)
+
+    def take(self):
+        with self.lock:
+            if self.remaining == 0:
+                return "none"
+            self.remaining -= 1
+            return self.mode
+
+
+class ChaosProvider:
+    """Apply the configured simulation fault before calling a provider."""
+
+    def __init__(self, inner, faults=None):
+        self.inner = inner
+        self.faults = faults if faults is not None else ProviderFaults()
 
     @property
     def model_id(self):
@@ -268,32 +288,27 @@ class ChaosProvider:
         return getattr(self.inner, "attempt_limit", None)
 
     def set(self, mode: str, count: int):
-        self.mode, self.remaining = mode, (count if mode != "none" else 0)
+        self.faults.set(mode, count)
 
     def diagnose(self, req):
-        if self.mode != "none" and self.remaining > 0:
-            self.remaining -= 1
-            mode = self.mode
-            if self.remaining == 0:
-                self.mode = "none"
-            if mode == "invalid":
-                return {"probableCause": "", "evidenceIds": ["not-a-real-evidence-id"]}
-            if mode == "timeout":
-                raise ProviderTimeout("injected provider timeout")
+        mode = self.faults.take()
+        if mode == "invalid":
+            return {"probableCause": "", "evidenceIds": ["not-a-real-evidence-id"]}
+        if mode == "timeout":
+            raise ProviderTimeout("injected provider timeout")
+        if mode == "unavailable":
             raise ProviderDown("injected provider outage")
         return self.inner.diagnose(req)
 
 
-def make_provider():
+def configured_llm():
     choice = env("ANALYSIS_PROVIDER", "auto").lower()
-    if choice == "groq" or (choice == "auto" and env("GROQ_API_KEY", "").strip()):
-        return ChaosProvider(GroqProvider())
+    if choice in ("auto", "groq") and env("GROQ_API_KEY", "").strip():
+        return GroqProvider()
     key = env("ANTHROPIC_API_KEY", "").strip()
-    if key.lower() == "unset":  # placeholder written by the Azure template when no key is configured
-        os.environ["ANTHROPIC_API_KEY"] = key = ""
-    if choice == "anthropic" or (choice == "auto" and key):
-        return ChaosProvider(AnthropicProvider())
-    return ChaosProvider(RulesProvider())
+    if choice in ("auto", "anthropic") and key and key.lower() != "unset":
+        return AnthropicProvider()
+    return None
 
 
 # ---------------------------------------------------------------- validation + orchestration
