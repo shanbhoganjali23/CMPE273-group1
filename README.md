@@ -24,6 +24,62 @@ AgentMesh provides the following business value:
 - Reduces the risk of unsafe automated recovery through policy-based controls and human approval.
 - Provides a foundation for reliable AI-assisted operations in distributed applications.
 
+## System Architecture
+
+### Order processing
+
+```mermaid
+flowchart LR
+    Web["React dashboard / nginx"] -->|"/api"| Control["Control service"]
+    Control -->|"Submit order"| Order["Order service"]
+    Order -->|"Reserve stock over HTTP"| Inventory["Inventory service"]
+    Order -->|"Save order state and outbox event together"| OrderDB[("Order PostgreSQL database")]
+    OrderDB -->|"Read pending event"| Outbox["Outbox publisher<br/>within Order service"]
+    Outbox -.->|"Publish order.created"| Rabbit["RabbitMQ<br/>agentmesh.orders exchange"]
+    Rabbit -.->|"Route to orders.process"| Worker["Worker service"]
+    Worker -->|"Charge over HTTP"| Payment["Payment service"]
+    Worker -->|"Report processing outcome"| Order
+```
+
+### Distributed trace across RabbitMQ
+
+```mermaid
+sequenceDiagram
+    participant C as Control service
+    participant O as Order service
+    participant R as RabbitMQ
+    participant W as Worker service
+    participant P as Payment service
+    participant A as Analysis service
+    C->>O: HTTP request with W3C trace context
+    Note over O: Outbox publisher restores the context<br/>and records the producer span
+    O->>R: Publish order.created with traceparent in the message
+    R-->>W: Deliver message from orders.process
+    Note over W: Consumer span keeps the trace ID<br/>and uses the producer span ID as its parent
+    W->>P: HTTP charge request with trace context
+    Note over O,P: OpenTelemetry records completed spans
+    O-->>A: Export publish span
+    W-->>A: Export consume and HTTP client spans
+    P-->>A: Export Payment server span
+    Note over A: Match parent span IDs to build the dependency graph
+```
+
+### Incident diagnosis and recovery
+
+```mermaid
+flowchart LR
+    Signals["Payment metrics, queue state, service readiness"] -->|"Detect an incident"| Detector["Control service"]
+    Detector -->|"Send incident evidence and allowed actions"| Analysis["Analysis service<br/>Trace graph and evidence validation"]
+    Spans["Finished OpenTelemetry spans"] -->|"Store spans and build graph"| Analysis
+    Spans -.->|"Optional OTLP export"| Datadog["Datadog"]
+    Analysis -->|"Graph and evidence when AI is enabled"| Groq["Groq / GPT-OSS 20B"]
+    Groq -->|"Probable cause, evidence, uncertainty, suggested action"| Analysis
+    Analysis -->|"Return validated diagnosis"| Detector
+    Detector -->|"Show proposed action"| Operator["Operator / dashboard"]
+    Operator -->|"Approve and execute"| Recovery["Control recovery workflow"]
+    Recovery -->|"Check order, payment, and inventory"| Verified["Resolve after verification"]
+```
+
 ## Proposed Architecture
 
 ```mermaid
