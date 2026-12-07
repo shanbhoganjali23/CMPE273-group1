@@ -14,6 +14,9 @@ GRANT ${user} TO ${PGUSER};
 ALTER DATABASE ${db} OWNER TO ${user};
 REVOKE ALL ON DATABASE ${db} FROM PUBLIC;
 SQL
+  psql -v ON_ERROR_STOP=1 -d "$db" <<SQL
+GRANT USAGE, CREATE ON SCHEMA public TO ${user};
+SQL
 }
 role orderdb order_user "$ORDER_DB_PASSWORD"
 role inventorydb inventory_user "$INVENTORY_DB_PASSWORD"
