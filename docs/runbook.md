@@ -29,6 +29,34 @@ cd frontend && npm install && npm run dev     # http://localhost:5173, proxies /
 
 To demo a second blocker, create a payment failure and wait for the order to fail. Pause the Worker before approving the payment recovery. The payment incident shows the Worker blocker while the retry is waiting and links to the backlog incident for the same order once it opens. Use that incident’s usual approval to resume the Worker. If it resumes before payment verification times out, both workflows can verify the order’s completion.
 
+### Payment failure email demo
+
+Run the optional notifier beside the existing local stack. It uses a **viewer** account to read incident, order, and action state. Keep the operator session in the dashboard for the recovery decision. Use a fresh local demo or finish any previous payment-error incident so the next drill opens its own incident.
+
+1. Start a local mail catcher. Its SMTP and inbox ports are bound to localhost. [Mailpit Docker documentation](https://mailpit.axllent.org/docs/install/docker/)
+
+   ```sh
+   docker run --rm --name agentmesh-mailpit -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 axllent/mailpit
+   ```
+
+2. In a second terminal, start the notifier **before** placing the demo order. Enter the local viewer password at the prompt. Keep this process running. The default dashboard is `http://localhost:8080`.
+
+   ```sh
+   python3 scripts/incident_notifier.py run --on-call on-call@example.test --default-customer customer@example.test
+   ```
+
+3. In the dashboard, enable **Failure simulation → Payment service → error** and place a new order. The default customer inbox receives updates for eligible orders as they fail and recover.
+4. Wait for the order to reach **FAILED**. Open [the local Mailpit inbox](http://localhost:8025) and confirm an initial email for each recipient. The on-call version includes an incident link, signal, and the diagnosis if it is ready.
+5. As operator, click **Approve & execute** on the incident. After **RESOLVED** and **COMPLETED**, check Mailpit for the two resolution emails. View the notifier’s delivery states with `python3 scripts/incident_notifier.py status`.
+
+For a different inbox on a specific order, register its full UUID before the notifier sends the initial email. This overrides the default. Omit `--default-customer` when only explicitly registered orders should receive customer emails.
+
+```sh
+python3 scripts/incident_notifier.py register ORDER_UUID customer@example.test
+```
+
+The notifier polls every two seconds and keeps its order mappings and deduplication state in `~/.agentmesh-notifier/notifier.sqlite3`. Use the same `--state-dir` before the subcommand in all terminals if you choose another directory. Restarting with the same state retains the original monitoring start time. Use a new state directory for a clean rehearsal or a different dashboard. An email marked **sent** was accepted by the mail catcher. A connection loss after SMTP acceptance can leave the send outcome uncertain, and a retry may redeliver the same message ID.
+
 ## 4. Tests
 | Command | What it covers | Needs stack |
 | --- | --- | --- |
