@@ -1,30 +1,35 @@
 # AgentMesh: Distributed AI Incident Detection and Response Platform
 
+**CMPE 273 Final Project · San José State University**
+
+Anjali Nagaraj Shanbhog, Samarth Manjunatha, Shruthi Katta, and Supritha Mallaradhya
+
 ## Abstract
 
-AgentMesh is a distributed AI-assisted incident detection and response platform for microservice-based applications. The system monitors independent services such as Order, Inventory, and Payment Services, detects failures, collects logs, metrics, and distributed traces, and uses an AI analysis service to identify probable root causes.
+AgentMesh is an AI-assisted incident response platform demonstrated on a distributed order-processing application. It monitors payment errors, queue backlogs, and service readiness. When it detects an incident, it combines operational evidence with a dependency graph that follows the order across HTTP and RabbitMQ. The system explains the likely cause, recommends a recovery action from a predefined catalogue when the evidence supports one, and asks an authorized operator to approve it. It verifies the outcome before closing the incident. An optional notifier sends payment failure and verified recovery updates to the on-call operator and the affected customer.
 
-The platform supports both synchronous REST communication and asynchronous communication through a message broker. A central project challenge is maintaining causal trace information across asynchronous message boundaries. AgentMesh will inject and extract W3C Trace Context information, including `traceparent` and `tracestate`, within messages sent through Kafka or RabbitMQ. This enables the AI agent to reconstruct producer-consumer dependency graphs and analyze the complete causal path of an incident instead of relying on isolated service logs.
+## Try AgentMesh
 
-When an incident is detected, AgentMesh generates an evidence-based explanation and recommends a controlled recovery action, such as retrying a request, activating a circuit breaker, restarting a service, reprocessing a message, or rolling back a faulty deployment. Predefined policies will control automated actions, while high-risk actions will require human approval.
+[Open AgentMesh on Azure](https://web.happypond-28d3659b.northcentralus.azurecontainerapps.io/)
+
+| Entry point | What to try |
+| --- | --- |
+| [Public sample workspace](https://web.happypond-28d3659b.northcentralus.azurecontainerapps.io/demo) | Explore a sample payment incident, its trace, and the recovery timeline without signing in. The workspace uses sample data and does not change the deployed services. |
+| [Operations dashboard](https://web.happypond-28d3659b.northcentralus.azurecontainerapps.io/login) | Sign in with an eligible SJSU Google account to inspect the deployed system. Viewers can inspect orders, traces, and incidents. Allowlisted approvers can run fault simulations and approve recovery actions. |
 
 ## Business Value
 
-Failures in distributed systems can affect multiple services, and the root cause may occur in a different service or through an asynchronous message flow. Engineers often need to manually inspect logs, metrics, traces, and message queues, increasing recovery time and operational cost.
+- **Give the on-call operator a starting point.** The incident page brings the affected order, failing service, trace, and supporting evidence together so the operator can see where to investigate.
+- **Verify the recovery before calling it complete.** The operator reviews the proposed action, and the payment recovery workflow checks the order, payment, and inventory afterward.
+- **Keep the customer informed.** Payment failure notices explain that the order is being worked on, and customers receive a confirmation when the system verifies that the order is complete.
 
-AgentMesh provides the following business value:
+## Project Challenge
 
-- Reduces the time required to detect and diagnose distributed-system incidents.
-- Reconstructs the causal path of failures across REST calls and message brokers.
-- Helps engineers distinguish root causes from secondary failures.
-- Provides human-readable explanations instead of requiring manual log analysis.
-- Recommends safe and repeatable recovery actions.
-- Supports fault tolerance through retries, timeouts, circuit breakers, message reprocessing, and dead-letter queues.
-- Improves observability by preserving trace context across asynchronous producer-consumer workflows.
-- Reduces the risk of unsafe automated recovery through policy-based controls and human approval.
-- Provides a foundation for reliable AI-assisted operations in distributed applications.
+An order can enter the system over HTTP and fail later when a Worker consumes a RabbitMQ message. The key challenge is connecting that later failure to the original order. Order writes OpenTelemetry's W3C trace context into the message, and Worker extracts it before starting its consumer span. Analysis builds a dependency graph from recorded span parentage. When context is missing, it can associate spans by event ID and marks the graph partial, making the gap visible.
 
 ## System Architecture
+
+AgentMesh runs six Python/FastAPI services. The React dashboard reaches Control through nginx. Each service owns a PostgreSQL database and role. Order and Worker exchange work through RabbitMQ, while direct service calls use HTTP.
 
 ### Order processing
 
@@ -72,115 +77,72 @@ flowchart LR
     Detector -->|"Send incident evidence and allowed actions"| Analysis["Analysis service<br/>Trace graph and evidence validation"]
     Spans["Finished OpenTelemetry spans"] -->|"Store spans and build graph"| Analysis
     Spans -.->|"Optional OTLP export"| Datadog["Datadog"]
-    Analysis -->|"Graph and evidence when AI is enabled"| Groq["Groq / GPT-OSS 20B"]
-    Groq -->|"Probable cause, evidence, uncertainty, suggested action"| Analysis
+    Analysis -->|"Graph and evidence"| Provider["AI provider"]
+    Provider -->|"Probable cause, evidence, uncertainty, suggested action"| Analysis
     Analysis -->|"Return validated diagnosis"| Detector
     Detector -->|"Show proposed action"| Operator["Operator / dashboard"]
     Operator -->|"Approve and execute"| Recovery["Control recovery workflow"]
     Recovery -->|"Check order, payment, and inventory"| Verified["Resolve after verification"]
 ```
 
-## Proposed Architecture
+## Walk Through a Payment Failure
 
-```mermaid
-flowchart TD
-    User["Client or Frontend"] --> Order["Order Service"]
-    Order --> Inventory["Inventory Service"]
-    Order --> Payment["Payment Service"]
+Run the full workflow on a disposable stack with an approver account. The [runbook](docs/runbook.md#3-demo-script-about-5-minutes) also covers payment timeouts, paused Workers, provider failures, and service outages.
 
-    Order --> Broker["Kafka or RabbitMQ"]
-    Broker --> Worker["Message Consumer or Worker"]
+1. Place a healthy order and open its trace. Follow it through inventory reservation, RabbitMQ, the Worker, and Payment.
+2. Under **Failure simulation**, apply a Payment service error and place a new order. The Worker makes three bounded attempts before the order fails and the message goes to the dead-letter queue.
+3. Open the incident and inspect the failed span, supporting evidence, diagnosis, and proposed action.
+4. Approve **Clear payment fault and retry order**. Follow the audit trail and check that the order completes and the incident resolves after verification.
+5. To show the email workflow, start the [optional SMTP notifier](docs/runbook.md#payment-failure-email-demo) before placing the failing order. The on-call operator receives incident evidence and a dashboard link. The customer receives a plain-language update, then confirmation after recovery is verified. The notifier runs as a separate process with viewer access.
 
-    Order --> OTel["OpenTelemetry Instrumentation"]
-    Inventory --> OTel
-    Payment --> OTel
-    Worker --> OTel
+## Evaluation Results
 
-    OTel --> Monitoring["Prometheus, Grafana, Logs, and Trace Store"]
-    Monitoring --> Detection["Incident Detection and Correlation Engine"]
+The team ran a controlled payment-error trial with five orders per condition. The experiment kept message and event correlation available while varying whether the RabbitMQ message carried trace context.
 
-    Detection --> AI["AI Incident Analysis Service"]
-    AI --> Graph["Asynchronous Dependency Graph"]
-    AI --> Workflow["Policy-Based Response Workflow"]
+| Measured outcome | Context missing | Context preserved |
+| --- | ---: | ---: |
+| Complete dependency graphs | 0/5 | 5/5 |
+| Recorded path from Order to the failed Payment span | 0/5 | 5/5 |
+| Mean disconnected components using parent edges | 2 | 1 |
 
-    Workflow --> Order
-    Workflow --> Inventory
-    Workflow --> Payment
-    Workflow --> Worker
-```
+The [archived results](evaluation/results/latest.md) and [evaluation runner](evaluation/run_evaluation.py) are included in the repository. The trial measures trace reconstruction in one controlled scenario. The [end-to-end suite](tests/e2e/) covers recovery and failure scenarios. The [notifier tests](tests/unit/test_incident_notifier.py) cover both audiences, delivery retries, and suppression of stale notices.
 
-For synchronous REST requests, OpenTelemetry propagates W3C Trace Context through HTTP headers. For asynchronous communication, the producer will inject the trace context into the message payload or message headers before publishing it to the broker. The consumer will extract this context when processing the message and continue the same trace.
+## Run with Docker Compose
 
-This allows AgentMesh to connect the following sequence:
-
-```text
-Client request
-    → Order Service
-    → Broker message
-    → Message Consumer
-    → Inventory or Payment Service
-    → Database operation
-    → Error or timeout
-```
-
-The AI analysis service will use the correlated trace, logs, metrics, service dependencies, and message-processing history to identify the most probable cause of an incident.
-
-## Technology (as implemented)
-
-- **Services:** Python 3.12 and FastAPI (Order, Inventory, Payment, Worker, Analysis, Control). *Decision: Python was chosen for all services instead of the originally proposed Java/Spring Boot, so every service can be built, tested and run end to end in one toolchain. The earlier Java skeleton is preserved in `legacy/java-skeleton/`.*
-- **Messaging:** RabbitMQ (topic exchange, work/retry/dead-letter queues, publisher confirms, manual acks)
-- **Databases:** PostgreSQL, one database and one role per service, SQL migrations applied at start-up
-- **Tracing:** OpenTelemetry SDK with W3C `traceparent`/`tracestate` injected into HTTP headers and into the message `context`
-- **AI analysis:** built-in evidence and graph rules (offline), Anthropic, or Groq GPT-OSS 20B. All providers use the same diagnosis validator. See [provider setup](docs/runbook.md#5-configuration-environment-variables).
-- **Dashboard:** React + Vite, served by nginx, which proxies `/api` to the Control service
-- **Local:** Docker Compose. **Cloud:** Azure Container Apps + PostgreSQL Flexible Server + Key Vault + ACR (Bicep, in `infra/azure`)
-- **Deferred stretch goals:** Redis, vector search, Kubernetes, automatic deployment rollback, Prometheus/Grafana servers (services already expose `/metrics`)
-
-## Quick start (local, one command)
+With Docker and Compose installed, run from the repository root:
 
 ```bash
 cp .env.example .env
-docker compose up --build        # first build takes a few minutes
-open http://localhost:8080       # sign in: operator / operator123  (approver) or viewer / viewer123
-python scripts/smoke_test.py http://localhost:8080 --drill   # automated end-to-end drill (optional)
+docker compose up --build -d --wait
 ```
 
-Without Docker see [docs/runbook.md](docs/runbook.md). Azure: [docs/azure-deployment.md](docs/azure-deployment.md).
+Open [http://localhost:8080](http://localhost:8080). The development-only sign-ins from `.env.example` are `operator / operator123` (approver) and `viewer / viewer123` (viewer).
+
+From the repository root, run the gateway smoke test against the Compose stack:
+
+```bash
+python3 scripts/smoke_test.py http://localhost:8080
+```
+
+Use `--drill` on a disposable stack to exercise failure and recovery. The drill resets demo data.
+
+## Technology Stack
+
+| Layer | Technology and role |
+| --- | --- |
+| Dashboard | React and Vite, served by nginx, which proxies API requests to Control. |
+| Services | Python 3.12 and FastAPI for Order, Inventory, Payment, Worker, Control, and Analysis. |
+| Messaging and storage | RabbitMQ for work, retries, and dead-letter messages. PostgreSQL for service-owned state and the Order transactional outbox. |
+| Tracing | OpenTelemetry and W3C Trace Context across HTTP and RabbitMQ. Analysis stores spans for graph reconstruction, with optional OTLP trace export to Datadog. |
+| AI and recovery | The Analysis service validates evidence references and proposed catalogue actions. Control handles operator approval, execution, and verification. |
+| Authentication | Google OpenID Connect with domain validation and viewer and approver roles. |
+| Notification | A separate Python notifier uses SMTP for email delivery and SQLite to track delivery state. |
+| Deployment | Docker Compose for Docker-based setup. Bicep for Azure Container Apps, Azure Container Registry, PostgreSQL Flexible Server, and Key Vault. |
 
 ## Documentation
 
-| Document | Purpose |
+| Area | Details |
 | --- | --- |
-| [docs/runbook.md](docs/runbook.md) | Run, demo script, tests, troubleshooting |
-| [docs/azure-deployment.md](docs/azure-deployment.md) | Azure architecture, deployment, secrets, smoke test, teardown |
-| [docs/auth-oauth.md](docs/auth-oauth.md) | Google sign-in for @sjsu.edu accounts: setup, email validator, roles, tests |
-| [docs/status.md](docs/status.md) | Requirement-by-requirement status, ownership map, known limitations |
-| [docs/contract-extensions.md](docs/contract-extensions.md) | Additive changes made to the shared contracts |
-| [docs/architecture.md](docs/architecture.md), [docs/decisions.md](docs/decisions.md), [docs/contract-protocol.md](docs/contract-protocol.md) | Architecture, decisions, protocol |
-| `contracts/` | OpenAPI and JSON Schemas (validated against live responses by `tests/e2e`) |
-
-## Project Challenge: Causal Trace Propagation Across Message Brokers
-
-Standard OpenTelemetry propagation works well for synchronous REST communication, but trace context can be lost when a request is converted into an asynchronous Kafka or RabbitMQ message. Without this context, the system may show separate logs for the producer and consumer without proving that they belong to the same transaction.
-
-AgentMesh will address this challenge by:
-
-1. Injecting W3C trace context into every relevant outgoing message.
-2. Extracting the trace context when a consumer receives the message.
-3. Continuing the trace across the producer, broker, consumer, and downstream services.
-4. Recording message identifiers, parent-child relationships, timestamps, and processing status.
-5. Building an asynchronous producer-consumer dependency graph.
-6. Providing the correlated graph to the AI analysis service.
-7. Using the complete causal chain to identify probable root causes and recommend recovery actions.
-
-This ensures that AgentMesh analyzes distributed incidents using connected evidence across the entire system rather than analyzing each service log independently.
-
-## Expected Demonstration
-
-The demonstration will show a normal request passing through the Order, Inventory, and Payment Services. The team will then introduce a controlled failure, such as stopping a service, adding artificial latency, or preventing a message consumer from processing events.
-
-AgentMesh will detect the failure, preserve and reconstruct the trace across the message broker, collect the relevant system information, generate an AI explanation of the probable cause, recommend a recovery action, and verify whether the system has returned to a healthy state.
-
-## Project Goal
-
-The goal of AgentMesh is to demonstrate how AI can assist with monitoring and incident response in distributed systems while maintaining reliability and safety through workflow-based control. The project combines microservices, event-driven architecture, causal distributed tracing, observability, fault tolerance, and AI-assisted root-cause analysis in a practical application.
+| Reproduction and testing | [Runbook](docs/runbook.md) covers configuration, simulations, test commands, and troubleshooting. |
+| Deployment and authentication | [Azure deployment](docs/azure-deployment.md) covers Azure Container Apps and Bicep. [Google sign-in](docs/auth-oauth.md) covers OpenID Connect, domain validation, and role assignment. |
+| API contracts | [OpenAPI and JSON Schemas](contracts/) and [contract extensions](docs/contract-extensions.md). |
